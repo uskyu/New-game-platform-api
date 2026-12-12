@@ -300,7 +300,18 @@ async function runExport() {
   } catch (err) {
     const status = err?.response?.status
     if (status === 400) {
-      exportError.value = err?.response?.data?.detail || '日期区间不合法'
+      // 错误响应也是 blob（responseType 统一设了 blob），必须读出来才拿到 detail
+      let detail = ''
+      try {
+        const raw = err.response.data
+        const text = raw instanceof Blob ? await raw.text() : String(raw ?? '')
+        detail = JSON.parse(text)?.detail || ''
+      } catch {
+        detail = ''
+      }
+      exportError.value = detail || '日期区间不合法'
+    } else if (err?.code === 'ECONNABORTED') {
+      exportError.value = '导出超时，请缩短日期区间后重试'
     } else {
       exportError.value = err?.message || '导出失败，请稍后重试'
     }
