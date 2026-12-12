@@ -458,3 +458,7 @@ class OrderClaim(Base):
     )
     settled_at: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=func.now(), server_default=func.now(), nullable=False)
+    # 嫌疑排查证据（2026-12-12）：接单瞬间的真实客户端 IP 与验证码过码耗时。
+    # 历史数据为 NULL（功能上线前没有采集），导出时按「未采集」展示，不填 0。
+    accept_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    captcha_elapsed_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)

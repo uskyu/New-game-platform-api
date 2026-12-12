@@ -1712,12 +1712,17 @@ class OrderService:
         booster: User,
         *,
         captcha_issued_at: float | None = None,
+        accept_ip: str | None = None,
+        captcha_elapsed_ms: int | None = None,
     ) -> Order:
         """
         Accept an order as a booster.
 
         Any active non-admin account may accept orders. Admins manage orders
         via the dedicated /admin/orders/{id}/intervene endpoint.
+
+        ``accept_ip`` / ``captcha_elapsed_ms`` 是嫌疑排查证据（2026-12-12）：
+        落库到 OrderClaim，供后台导出给 AI 分析。缺省为 None（老路径/老单）。
         """
         if booster.role == UserRole.ADMIN:
             raise HTTPException(
@@ -1959,6 +1964,8 @@ class OrderService:
                 booster_id=booster.id,
                 # 接单当时的标签快照，与 claim 同事务落库；无标签时全空。
                 **_claim_tag_snapshot_fields(booster_tag),
+                accept_ip=accept_ip,
+                captcha_elapsed_ms=captcha_elapsed_ms,
             )
         )
         # 行锁串行化配额检查，唯一约束兜底并发重复报名转409

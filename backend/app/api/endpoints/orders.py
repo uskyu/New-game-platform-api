@@ -8,6 +8,7 @@ import base64
 import logging
 import math
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -27,6 +28,7 @@ from app.api.deps import (
 )
 from app.api.notification_utils import notify_boosters_new_order, notify_user
 from app.api.rate_limit import enforce_key_limit, enforce_user_limit
+from app.core.client_ip import client_ip_from_request
 from app.core.config import settings
 from app.core.post_commit import run_after_commit
 from app.core.request_timing import (
@@ -1412,6 +1414,7 @@ async def accept_order(
     # 验证码闸门放在 accept_order 之前：避免校验失败时先改动任何订单/名额数据。
     setting = await get_or_create_site_setting(db)
     captcha_issued_at = None
+    captcha_elapsed_ms = None
     if setting.accept_captcha_enabled:
         if payload is None or not payload.captcha_id or not payload.captcha_code:
             raise _accept_captcha_invalid()
@@ -1428,12 +1431,17 @@ async def accept_order(
             user_id=current_user.id,
         ):
             raise _accept_captcha_invalid()
+        # 嫌疑排查证据（2026-12-12）：签发→校验通过的毫秒数。脚本秒过码会
+        # 明显偏低（<1000ms），人工看图输入通常在数秒以上。老数据为 None。
+        captcha_elapsed_ms = max(0, int((time.time() - captcha_issued_at) * 1000))
 
     async with measure_stage(request, STAGE_ACCEPT_SERVICE):
         order = await order_service.accept_order(
             order_id,
             current_user,
             captcha_issued_at=captcha_issued_at,
+            accept_ip=client_ip_from_request(request),
+            captcha_elapsed_ms=captcha_elapsed_ms,
         )
 
     async with measure_stage(request, STAGE_ACCEPT_SIDE_EFFECTS):

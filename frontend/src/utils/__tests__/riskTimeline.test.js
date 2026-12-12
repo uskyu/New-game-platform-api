@@ -9,7 +9,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { formatDurationSeconds, timelineGapHint } from '@/utils/display'
-
 describe('formatDurationSeconds', () => {
   it('1 分钟以内按秒显示', () => {
     expect(formatDurationSeconds(0)).toBe('0秒')

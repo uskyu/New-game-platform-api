@@ -9,10 +9,11 @@
 - 不自动拦截：本接口只读，任何写操作都不在这里发生。
 """
 
+from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -28,6 +29,7 @@ from app.services.booster_risk_service import (
     RiskThresholds,
     get_booster_risk_service,
 )
+from app.services.risk_export_service import get_risk_export_service
 
 router = APIRouter(prefix="/admin/risk", tags=["admin-risk"])
 
@@ -518,4 +520,85 @@ async def lookup_booster(
         claims_page=page,
         claims_page_size=page_size,
         claims=claims,
+    )
+
+
+# =============================================================================
+# 证据导出：按时间段导出 xlsx，供老板直接喂给 AI 分析
+# =============================================================================
+
+
+class RiskExportSummary(BaseModel):
+    """导出摘要（前端展示「这次导出了多少」。）"""
+
+    start: str
+    end: str
+    claims: int = Field(description="接单明细行数")
+    boosters: int = Field(description="涉及打手数")
+    ip_clusters: int = Field(description="出现的接单 IP 数")
+    wallet_tx: int = Field(description="钱包流水行数")
+    fast_captcha: int = Field(
+        description="验证码耗时 < 1 秒的接单数（疑似脚本过码）"
+    )
+
+
+@router.get(
+    "/export",
+    summary="导出嫌疑排查证据（xlsx）",
+    description=(
+        "按北京时间自然日区间导出嫌疑排查所需的全部数据库证据：接单明细"
+        "（含发布→接单→交付→审核→结算每段耗时、接单 IP、验证码耗时）、"
+        "打手画像、IP 聚集、钱包流水。四个 sheet + 一页「说明」写明口径与"
+        "阈值，可直接交给 AI 分析。"
+    ),
+    responses={200: {"content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}}}},
+)
+async def export_risk_evidence(
+    db: DatabaseSession,
+    current_admin: Annotated[User, Depends(get_current_admin)],
+    start: Annotated[date, Query(description="起始日期（北京时间，含当天）")],
+    end: Annotated[date, Query(description="结束日期（北京时间，含当天）")],
+    only_boosters: bool = Query(
+        False,
+        description="仅导出「撤销率达到 min_cancel_rate」的打手明细；默认 false 导出全部",
+    ),
+    min_cancel_rate: float = Query(
+        0.0, ge=0, le=1, description="配合 only_boosters 使用的最小撤销率"
+    ),
+) -> Response:
+    """导出时间段内的嫌疑排查证据集。"""
+    if end < start:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="结束日期不能早于起始日期",
+        )
+    # 单次最多 92 天：再长会让内存里的 xlsx 和聚合查询都失去意义，也让
+    # 老板的 AI 一次吃不消。需要更长区间就分几次导。
+    if (end - start).days > 92:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="单次导出区间不能超过 93 天，请分段导出",
+        )
+
+    service = get_risk_export_service(db)
+    content, summary = await service.build_workbook(
+        start=start,
+        end=end,
+        only_boosters=only_boosters,
+        min_cancel_rate=min_cancel_rate,
+    )
+    filename = f"risk-evidence-{start.isoformat()}_{end.isoformat()}.xlsx"
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            # 让前端能读到统计数字用于提示
+            "X-Export-Claims": str(summary["claims"]),
+            "X-Export-Boosters": str(summary["boosters"]),
+            "X-Export-Fast-Captcha": str(summary["fast_captcha"]),
+            "Access-Control-Expose-Headers": (
+                "X-Export-Claims, X-Export-Boosters, X-Export-Fast-Captcha"
+            ),
+        },
     )

@@ -200,6 +200,115 @@ function isAnomalousStep(step) {
   return Boolean(step.anomalous)
 }
 
+// ── 证据导出（老板 2026-12-12）──
+// 点「导出证据」弹一个日期区间选择，把该时间段内的数据库内容导成 xlsx，
+// 直接丢给 AI 自己分析，省掉人工一条条查。
+const exportOpen = ref(false)
+const exportLoading = ref(false)
+const exportError = ref('')
+const exportSuccess = ref('')
+
+function todayISO() {
+  // 按北京时间取当天，避免凌晨导出落到前一天
+  const now = new Date()
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
+  return parts
+}
+
+function shiftDays(iso, offset) {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + offset)
+  return d.toISOString().slice(0, 10)
+}
+
+const exportRange = ref({
+  start: shiftDays(todayISO(), -30),
+  end: todayISO(),
+})
+
+function openExport() {
+  exportError.value = ''
+  exportSuccess.value = ''
+  exportOpen.value = true
+}
+
+function closeExport() {
+  if (exportLoading.value) return
+  exportOpen.value = false
+}
+
+function setExportPreset(days) {
+  const today = todayISO()
+  exportRange.value = {
+    start: shiftDays(today, -(days - 1)),
+    end: today,
+  }
+}
+
+const exportRangeDays = computed(() => {
+  const { start, end } = exportRange.value
+  if (!start || !end) return 0
+  const diff = (new Date(`${end}T00:00:00Z`) - new Date(`${start}T00:00:00Z`)) / 86400000
+  return Math.round(diff) + 1
+})
+
+const exportRangeInvalid = computed(() => {
+  const { start, end } = exportRange.value
+  if (!start || !end) return '请选择起止日期'
+  if (end < start) return '结束日期不能早于起始日期'
+  if (exportRangeDays.value > 93) return '单次最多导出 93 天，请分段'
+  return ''
+})
+
+async function runExport() {
+  if (exportRangeInvalid.value || exportLoading.value) return
+  exportLoading.value = true
+  exportError.value = ''
+  exportSuccess.value = ''
+  try {
+    const response = await api.get('/admin/risk/export', {
+      params: {
+        start: exportRange.value.start,
+        end: exportRange.value.end,
+      },
+      responseType: 'blob',
+      timeout: 180000,
+    })
+    const claims = response.headers?.['x-export-claims'] ?? '?'
+    const boosters = response.headers?.['x-export-boosters'] ?? '?'
+    const fastCaptcha = response.headers?.['x-export-fast-captcha'] ?? '?'
+
+    // 用 Blob + a[download] 触发保存：比 window.open 可靠，也带得住 token
+    const blob = new Blob([response.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `risk-evidence-${exportRange.value.start}_${exportRange.value.end}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+
+    exportSuccess.value = `已导出 ${claims} 条接单明细、${boosters} 个打手；其中验证码 <1 秒 ${fastCaptcha} 单`
+  } catch (err) {
+    const status = err?.response?.status
+    if (status === 400) {
+      exportError.value = err?.response?.data?.detail || '日期区间不合法'
+    } else {
+      exportError.value = err?.message || '导出失败，请稍后重试'
+    }
+  } finally {
+    exportLoading.value = false
+  }
+}
+
 // 请求序号：快速切换条件时，旧响应的慢返回不能覆盖新结果。
 let requestSeq = 0
 
@@ -323,6 +432,9 @@ onMounted(fetchList)
       >{{ onlyHits ? '只看命中' : '全部' }}</button>
       <button type="button" class="btn-secondary shrink-0 !px-3 !py-1.5 text-xs" :disabled="loading" @click="fetchList">
         {{ loading ? '…' : '刷新' }}
+      </button>
+      <button type="button" class="btn-primary shrink-0 !px-3 !py-1.5 text-xs" @click="openExport">
+        导出证据
       </button>
     </div>
 
@@ -573,5 +685,75 @@ onMounted(fetchList)
         </article>
       </div>
     </template>
+
+    <!-- 导出证据弹窗：选时间段 → 导出 xlsx 给 AI 分析 -->
+    <div v-if="exportOpen" class="modal-scrim" role="presentation" @click.self="closeExport">
+      <div class="modal-card modal-sheet !max-w-[520px]" role="dialog" aria-modal="true" aria-label="导出嫌疑排查证据">
+        <h3 class="text-lg font-semibold text-ink-1">导出证据</h3>
+        <p class="mt-1 text-xs text-ink-3">
+          导出所选时间段内的接单明细、打手画像、IP 聚集和钱包流水，生成一个 xlsx 文件，可直接交给 AI 分析。
+        </p>
+
+        <div class="mt-4 grid grid-cols-2 gap-3">
+          <div>
+            <label class="label" for="risk-export-start">开始日期</label>
+            <input
+              id="risk-export-start"
+              v-model="exportRange.start"
+              type="date"
+              class="input min-h-[40px]"
+              :max="exportRange.end || undefined"
+            />
+          </div>
+          <div>
+            <label class="label" for="risk-export-end">结束日期</label>
+            <input
+              id="risk-export-end"
+              v-model="exportRange.end"
+              type="date"
+              class="input min-h-[40px]"
+              :min="exportRange.start || undefined"
+            />
+          </div>
+        </div>
+
+        <div class="mt-2 flex flex-wrap items-center gap-1.5">
+          <button type="button" class="filter-pill text-xs" @click="setExportPreset(7)">近 7 天</button>
+          <button type="button" class="filter-pill text-xs" @click="setExportPreset(30)">近 30 天</button>
+          <button type="button" class="filter-pill text-xs" @click="setExportPreset(90)">近 90 天</button>
+          <span class="ml-auto text-[11px] tabular-nums text-ink-3">
+            共 {{ exportRangeDays }} 天（按北京时间自然日）
+          </span>
+        </div>
+
+        <div class="message-info mt-3 text-[11px] leading-5">
+          包含 5 个页签：<span class="font-semibold">说明</span>（口径与判定阈值）·
+          <span class="font-semibold">接单明细</span>（每段耗时、接单 IP、验证码耗时）·
+          <span class="font-semibold">打手画像</span> ·
+          <span class="font-semibold">IP聚集</span>（同 IP 多号）·
+          <span class="font-semibold">钱包流水</span>。
+          接单 IP 与验证码耗时自 2026-12-12 起采集，更早的订单这两列为空。
+        </div>
+
+        <div v-if="exportRangeInvalid" class="message-error mt-3 text-xs">{{ exportRangeInvalid }}</div>
+        <div v-if="exportError" class="message-error mt-3 text-xs">{{ exportError }}</div>
+        <div v-if="exportSuccess" class="message-success mt-3 text-xs">{{ exportSuccess }}</div>
+
+        <div class="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            class="btn-ghost min-h-[44px] !px-4"
+            :disabled="exportLoading"
+            @click="closeExport"
+          >取消</button>
+          <button
+            type="button"
+            class="btn-primary min-h-[44px] !px-5"
+            :disabled="exportLoading || Boolean(exportRangeInvalid)"
+            @click="runExport"
+          >{{ exportLoading ? '导出中…' : '导出 xlsx' }}</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
