@@ -9,6 +9,7 @@ import { useAfterSalesStore, isPendingAfterSale } from '@/stores/afterSales'
 import { useOrdersStore } from '@/stores/orders'
 import { useSiteStore } from '@/stores/site'
 import { formatCount, formatDateTime, formatOrderPrice, formatPayoutDelay, formatPrice, formatShortDate } from '@/utils/display'
+import { restoreOrderListSearch } from '@/utils/orderListSearch'
 import { ORDER_STATUS_OPTIONS, CANCEL_PENDING_CLAIM_META, getClaimSettlementMeta, getOrderDisplayStatus, getOrderStatusBadgeClass, getOrderStatusLabel, isClaimCancelPending } from '@/utils/order'
 import { buildAfterSaleAssistMessage } from '@/utils/afterSaleAssist'
 
@@ -61,12 +62,10 @@ const initialQueryTab = route.query.tab === 'claims' || route.query.tab === 'pub
 const rememberedAtMount = initialQueryTab ? null : readRememberedTab()
 const activeTab = ref(initialQueryTab || rememberedAtMount || 'claims')
 let userTouchedTab = false
-const searchGame = ref(String(route.query.game || ''))
-const searchBossContact = ref(String(route.query.boss || ''))
+const publishedSearch = ref(restoreOrderListSearch(route.query, 'game', 'boss'))
 const selectedStatus = ref(String(route.query.status || ''))
 const claimStatus = ref(String(route.query.claim_status || ''))
-const claimSearch = ref(String(route.query.claim_q || ''))
-const claimBossContact = ref(String(route.query.claim_boss || ''))
+const claimSearch = ref(restoreOrderListSearch(route.query, 'claim_q', 'claim_boss'))
 
 function getClaimSettlementDisplayMeta(claim) {
   // 取消协商挂起：徽标与「接单状态」都改显申请取消中，不再显示进行中
@@ -119,16 +118,16 @@ const hasClaimsCache = computed(() => ordersStore.hasMyClaimsCache(
   claimsPagination.value.page || 1,
   20,
   claimSearch.value.trim(),
-  claimBossContact.value.trim(),
+  '',
 ))
 const claimsPagination = computed(() => ordersStore.myClaimsPagination)
 const loading = computed(() => ordersStore.loading)
 const pagination = computed(() => ordersStore.pagination)
 const publishedCacheFilters = computed(() => ({
   gameName: '',
-  q: searchGame.value.trim(),
+  q: publishedSearch.value.trim(),
   status: selectedStatus.value,
-  bossContact: searchBossContact.value.trim(),
+  bossContact: '',
 }))
 const hasPublishedOrders = computed(() => ordersStore.hasOrdersForContext('minePublished', {
   filters: publishedCacheFilters.value,
@@ -177,7 +176,7 @@ const displayedClaims = computed(() => {
 // 空状态文案：有筛选条件（状态/搜索/老板ID）时说明「没有符合条件的」，避免误报
 // 「还没接过单 / 还没有派过单」。（老板 2026-10-18：筛「售后中」0 条时会被误读成没数据）
 const hasClaimFilters = computed(() =>
-  Boolean(claimStatus.value || claimSearch.value.trim() || claimBossContact.value.trim()),
+  Boolean(claimStatus.value || claimSearch.value.trim()),
 )
 const claimsEmptyTitle = computed(() =>
   hasClaimFilters.value ? '没有符合条件的接单' : '还没接过单',
@@ -196,7 +195,7 @@ const claimsEmptyCopy = computed(() => {
 })
 
 const hasPublishedFilters = computed(() =>
-  Boolean(selectedStatus.value || searchGame.value.trim() || searchBossContact.value.trim()),
+  Boolean(selectedStatus.value || publishedSearch.value.trim()),
 )
 const publishedEmptyTitle = computed(() =>
   hasPublishedFilters.value ? '没有符合条件的订单' : '还没有派过单',
@@ -309,11 +308,12 @@ async function fetchOrders() {
     filters: publishedCacheFilters.value,
   })
   ordersStore.setFilters({
-    // 订单号、游戏、标题、需求统一走 q，保证老板侧也能按订单主编号查到同一条记录。
+    // 订单内容与老板 ID 统一走 q；后端只在本人派单/管理员范围内把老板 ID
+    // 纳入 q 的 OR 匹配，不能把同一关键词再传 bossContact（那会变成 AND）。
     gameName: '',
-    q: searchGame.value.trim(),
+    q: publishedSearch.value.trim(),
     status: selectedStatus.value,
-    bossContact: searchBossContact.value.trim(),
+    bossContact: '',
   })
   // slim：列表卡片只用到 title/intro/ai_tags/首图，大字段（description/notes/
   // 凭证等）详情页单独拿；跨境链路下响应体小一个量级，详情页不受影响。
@@ -326,7 +326,7 @@ async function fetchOrders() {
 async function fetchClaims(page = 1) {
   // DISPUTED 本地过滤：服务端不支持该值，拉全量再过滤
   const serverStatus = claimStatus.value === 'DISPUTED' ? undefined : (claimStatus.value || undefined)
-  await ordersStore.fetchMyClaims(serverStatus, page, 20, claimSearch.value.trim(), claimBossContact.value.trim())
+  await ordersStore.fetchMyClaims(serverStatus, page, 20, claimSearch.value.trim(), '')
 }
 
 function switchTab(tab) {
@@ -373,12 +373,10 @@ function syncQuery(page = ordersStore.pagination.page) {
   router.replace({
     query: {
       tab: activeTab.value,
-      game: searchGame.value || undefined,
-      boss: searchBossContact.value || undefined,
+      game: publishedSearch.value.trim() || undefined,
       status: selectedStatus.value || undefined,
       claim_status: claimStatus.value || undefined,
       claim_q: claimSearch.value.trim() || undefined,
-      claim_boss: claimBossContact.value.trim() || undefined,
       page: page > 1 ? page : undefined,
     },
   })
@@ -390,12 +388,10 @@ let restoringFromQuery = false
 
 watch(() => route.query, (query) => {
   const qTab = query.tab === 'claims' ? 'claims' : query.tab === 'published' ? 'published' : null
-  const qGame = String(query.game || '')
-  const qBoss = String(query.boss || '')
+  const qGame = restoreOrderListSearch(query, 'game', 'boss')
   const qStatus = String(query.status || '')
   const qClaim = String(query.claim_status || '')
-  const qClaimSearch = String(query.claim_q || '')
-  const qClaimBoss = String(query.claim_boss || '')
+  const qClaimSearch = restoreOrderListSearch(query, 'claim_q', 'claim_boss')
   const qPage = Math.max(1, Number(query.page) || 1)
 
   restoringFromQuery = true
@@ -403,12 +399,10 @@ watch(() => route.query, (query) => {
   if (qTab && activeTab.value !== qTab) { activeTab.value = qTab; changed = true }
   // URL 明确指定了 tab（含前进/后退）也记一次：用户最后停在哪一栏就该记住哪一栏
   if (qTab) rememberTab(qTab)
-  if (searchGame.value !== qGame) { searchGame.value = qGame; changed = true }
-  if (searchBossContact.value !== qBoss) { searchBossContact.value = qBoss; changed = true }
+  if (publishedSearch.value !== qGame) { publishedSearch.value = qGame; changed = true }
   if (selectedStatus.value !== qStatus) { selectedStatus.value = qStatus; changed = true }
   if (claimStatus.value !== qClaim) { claimStatus.value = qClaim; changed = true }
   if (claimSearch.value !== qClaimSearch) { claimSearch.value = qClaimSearch; changed = true }
-  if (claimBossContact.value !== qClaimBoss) { claimBossContact.value = qClaimBoss; changed = true }
   if (ordersStore.pagination.page !== qPage) { ordersStore.setPage(qPage); changed = true }
   nextTick(() => { restoringFromQuery = false })
 
@@ -422,18 +416,17 @@ watch(() => route.query, (query) => {
 })
 
 function handleSearch() {
+  window.clearTimeout(searchTimeout)
   ordersStore.setPage(1)
   fetchOrders()
   syncQuery(1)
 }
 
 function resetFilters() {
-  searchGame.value = ''
-  searchBossContact.value = ''
+  publishedSearch.value = ''
   selectedStatus.value = ''
   claimStatus.value = ''
   claimSearch.value = ''
-  claimBossContact.value = ''
   ordersStore.setPage(1)
   fetchOrders()
   fetchClaims()
@@ -518,7 +511,7 @@ function handlePageChange(page) {
 
 let searchTimeout = null
 
-watch(searchGame, () => {
+watch(publishedSearch, () => {
   window.clearTimeout(searchTimeout)
   // URL 恢复触发的变化已由 restore 流程直接拉取，防抖不必再补一枪
   const fromRestore = restoringFromQuery
@@ -604,6 +597,51 @@ onUnmounted(() => {
           class="max-w-[45%] shrink-0 rounded-tile border border-line-1 bg-surface-2 px-2 py-1 text-center text-[11px] leading-4 text-ink-2 sm:text-xs"
         >发单权限未开通，请联系管理员</span>
       </div>
+
+      <div class="mt-3 border-t border-line-1 pt-3">
+        <div v-if="activeTab === 'claims'" class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px_auto] lg:items-end">
+          <div>
+            <label class="label" for="claim-search">搜索订单或老板ID</label>
+            <input
+              id="claim-search"
+              v-model="claimSearch"
+              type="search"
+              class="input"
+              maxlength="100"
+              placeholder="订单号、游戏、需求或老板ID"
+              @keyup.enter="handleClaimSearch"
+            />
+          </div>
+          <div>
+            <label class="label" for="claim-status">接单状态</label>
+            <select id="claim-status" v-model="claimStatus" class="input">
+              <option v-for="option in claimStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </div>
+          <div class="flex gap-2 lg:self-end">
+            <button type="button" class="btn-secondary !px-4 !py-2.5" @click="handleClaimSearch">搜索</button>
+            <button type="button" class="btn-ghost !px-4 !py-2.5" @click="claimSearch = ''; handleClaimSearch()">重置</button>
+          </div>
+          <p class="text-xs text-ink-3 lg:col-span-3">订单号是老板和打手共用的主编号，联系对方时直接报订单号。</p>
+        </div>
+
+        <div v-else class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_240px_auto] lg:items-end">
+          <div>
+            <label class="label" for="order-search">搜索订单或老板ID</label>
+            <input id="order-search" v-model="publishedSearch" type="search" class="input" maxlength="100" placeholder="订单号、游戏、需求或老板ID" @keyup.enter="handleSearch" />
+          </div>
+          <div>
+            <label class="label" for="order-status">状态</label>
+            <select id="order-status" v-model="selectedStatus" class="input" @change="handleSearch">
+              <option v-for="option in ORDER_STATUS_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </div>
+          <div class="flex gap-2 lg:self-end">
+            <button type="button" class="btn-secondary !px-4 !py-2.5" @click="handleSearch">筛选</button>
+            <button type="button" class="btn-ghost !px-4 !py-2.5" @click="resetFilters">重置</button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- 加载失败（多为跨境链路抖动）：保留原有列表不清空，给一个不刷新整页的重试入口 -->
@@ -616,45 +654,6 @@ onUnmounted(() => {
 
     <!-- ── 我的接单：打手自己接的活（进行中 / 待审核 / 已结算） ── -->
     <template v-if="activeTab === 'claims'">
-      <section class="surface-card p-4 sm:p-5">
-        <div class="grid gap-4 lg:grid-cols-[1.2fr_1fr_220px_auto] lg:items-end">
-          <div>
-            <label class="label" for="claim-search">搜索订单</label>
-            <input
-              id="claim-search"
-              v-model="claimSearch"
-              type="search"
-              class="input"
-              placeholder="订单号、标题或需求"
-              @keyup.enter="handleClaimSearch"
-            />
-          </div>
-          <div>
-            <label class="label" for="claim-boss-contact">老板ID</label>
-            <input
-              id="claim-boss-contact"
-              v-model="claimBossContact"
-              type="text"
-              class="input"
-              maxlength="64"
-              placeholder="搜老板ID"
-              @keyup.enter="handleClaimSearch"
-            />
-          </div>
-          <div>
-            <label class="label" for="claim-status">接单状态</label>
-            <select id="claim-status" v-model="claimStatus" class="input">
-              <option v-for="option in claimStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </div>
-          <div class="flex gap-3 lg:self-end">
-            <button type="button" class="btn-secondary !px-4 !py-2.5" @click="handleClaimSearch">搜索</button>
-            <button type="button" class="btn-ghost !px-4 !py-2.5" @click="claimSearch = ''; claimBossContact = ''; handleClaimSearch()">重置</button>
-          </div>
-        </div>
-        <p class="mt-3 text-xs text-ink-3">订单号是老板和打手共用的主编号，联系对方时直接报订单号。</p>
-      </section>
-
       <div v-if="claimsError && activeTab === 'claims'" class="message-error flex flex-wrap items-center gap-x-3 gap-y-1">
         <span class="min-w-0 flex-1">{{ claimsError }}</span>
         <button type="button" class="filter-pill shrink-0" :disabled="claimsLoading" @click="fetchClaims(claimsPagination.page || 1)">
@@ -751,29 +750,6 @@ onUnmounted(() => {
 
     <!-- ── 我的派单：自己发布的订单（点进去审核交付、打款） ── -->
     <template v-else>
-      <section class="surface-card p-4 sm:p-5">
-        <div class="grid gap-4 lg:grid-cols-[1.2fr_1fr_240px_auto] lg:items-end">
-          <div>
-            <label class="label" for="order-search">订单号 / 游戏 / 需求</label>
-            <input id="order-search" v-model="searchGame" type="search" class="input" placeholder="订单号、游戏名或需求内容" />
-          </div>
-          <div>
-            <label class="label" for="order-boss-contact">老板ID</label>
-            <input id="order-boss-contact" v-model="searchBossContact" type="text" class="input" maxlength="64" placeholder="搜老板ID" @keyup.enter="handleSearch" />
-          </div>
-          <div>
-            <label class="label" for="order-status">状态</label>
-            <select id="order-status" v-model="selectedStatus" class="input" @change="handleSearch">
-              <option v-for="option in ORDER_STATUS_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </div>
-          <div class="flex gap-3 lg:self-end">
-            <button class="btn-secondary !px-4 !py-2.5" @click="handleSearch">筛选</button>
-            <button class="btn-ghost !px-4 !py-2.5" @click="resetFilters">重置</button>
-          </div>
-        </div>
-      </section>
-
       <!-- 无发单权限：引导自助申请或联系管理员；重建/续单入口同时隐藏，避免绕开门禁 -->
       <div v-if="!canPublish" class="message-info flex flex-wrap items-center gap-x-3 gap-y-2">
         <span class="min-w-0 flex-1">发单权限未开通。{{ publishApplyEnabled ? '可提交自助申请，' : '' }}管理员也可以为你单独或批量开通。</span>

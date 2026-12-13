@@ -128,14 +128,17 @@ async function handleTogglePin(event, conversation) {
   <div class="chat-conversation-list">
     <div
       v-if="loading && !sortedItems.length"
-      class="space-y-3"
+      class="space-y-1.5"
       aria-busy="true"
     >
-      <div v-for="n in 3" :key="`conv-skeleton-${n}`" class="chat-conversation-card !cursor-default">
-        <div class="flex items-start gap-4">
-          <div class="skeleton h-12 w-12 !rounded-tile"></div>
-          <div class="min-w-0 flex-1 space-y-3 pt-1">
-            <div class="skeleton-line h-3.5 w-1/2"></div>
+      <div v-for="n in 3" :key="`conv-skeleton-${n}`" class="chat-conversation-card cursor-default" aria-hidden="true">
+        <div class="flex items-center gap-2.5">
+          <div class="skeleton h-8 w-8 shrink-0 !rounded-tile"></div>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="flex items-center justify-between gap-4">
+              <div class="skeleton-line h-3.5 w-1/3"></div>
+              <div class="skeleton-line h-3 w-16 shrink-0"></div>
+            </div>
             <div class="skeleton-line h-3 w-2/3"></div>
           </div>
         </div>
@@ -151,26 +154,28 @@ async function handleTogglePin(event, conversation) {
       <p class="empty-state__copy">{{ emptyDescription }}</p>
     </div>
 
-    <div v-else class="space-y-2">
-      <button
+    <div v-else class="space-y-1.5">
+      <div
         v-for="conversation in sortedItems"
         :key="conversation.id"
-        type="button"
         class="chat-conversation-card group"
         :class="{
           'chat-conversation-card-active': Number(activeConversationId) === Number(conversation.id),
         }"
-        @click="handleSelect(conversation)"
       >
-        <div class="flex items-start gap-3.5">
+        <button
+          type="button"
+          class="chat-conversation-main rounded-tile focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+          :aria-label="`打开与${getTitle(conversation)}的对话`"
+          @click="handleSelect(conversation)"
+        >
           <div class="chat-avatar">
             {{ getAvatarLabel(conversation) }}
           </div>
 
-          <div class="min-w-0 flex-1 text-left">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-1.5">
+          <div class="min-w-0 flex-1">
+            <div class="flex min-w-0 items-center justify-between gap-2">
+              <div class="flex min-w-0 items-center gap-1.5">
                   <p class="truncate text-sm font-semibold text-ink-1">
                     {{ getTitle(conversation) }}
                   </p>
@@ -180,45 +185,41 @@ async function handleTogglePin(event, conversation) {
                   >
                     管理员
                   </span>
-                  <span
-                    v-if="conversation.is_pinned"
-                    class="text-warning"
-                    title="已置顶"
-                    aria-label="已置顶"
-                  >
-                    <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="m14 4 6 6-3 1-4 5v4l-2-2-2 2v-4l-5-5-1-3 6 1 5-5z" />
-                    </svg>
-                  </span>
-                </div>
-                <p class="mt-0.5 truncate text-xs text-ink-3">
-                  {{ getSubtitle(conversation) }}
-                </p>
               </div>
 
-              <div class="flex shrink-0 flex-col items-end gap-1">
-                <span class="text-[11px] text-ink-3">{{ getTimestamp(conversation) }}</span>
+              <div class="flex shrink-0 items-center gap-1.5">
+                <span class="whitespace-nowrap text-[11px] text-ink-3">{{ getTimestamp(conversation) }}</span>
                 <ChatUnreadBadge :count="Number(conversation.unread_count || 0)" />
-                <button
-                  type="button"
-                  class="h-7 w-7 rounded-full p-1 text-ink-3 opacity-50 transition hover:bg-surface-3 hover:text-warning hover:opacity-100 focus-visible:opacity-100"
-                  :title="conversation.is_pinned ? '取消置顶' : '置顶会话'"
-                  :aria-label="conversation.is_pinned ? '取消置顶' : '置顶会话'"
-                  @click="handleTogglePin($event, conversation)"
-                >
-                  <svg viewBox="0 0 24 24" class="mx-auto h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="m14 4 6 6-3 1-4 5v4l-2-2-2 2v-4l-5-5-1-3 6 1 5-5z" />
-                  </svg>
-                </button>
               </div>
             </div>
 
-            <p class="mt-1.5 truncate text-sm text-ink-2">
-              {{ getPreview(conversation) }}
-            </p>
+            <div class="mt-0.5 flex min-w-0 items-center gap-2">
+              <p class="min-w-0 flex-1 truncate text-xs text-ink-2">
+                {{ getPreview(conversation) }}
+              </p>
+              <span
+                v-if="conversation.order?.id"
+                class="shrink-0 text-[10px] text-ink-3"
+                :title="getSubtitle(conversation)"
+              >
+                #{{ conversation.order.id }}
+              </span>
+            </div>
           </div>
-        </div>
-      </button>
+        </button>
+
+        <button
+          type="button"
+          class="chat-conversation-pin-control"
+          :title="conversation.is_pinned ? '取消置顶' : '置顶会话'"
+          :aria-label="conversation.is_pinned ? '取消置顶' : '置顶会话'"
+          @click="handleTogglePin($event, conversation)"
+        >
+          <svg viewBox="0 0 24 24" class="h-4 w-4" :class="conversation.is_pinned ? 'text-warning' : ''" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="m14 4 6 6-3 1-4 5v4l-2-2-2 2v-4l-5-5-1-3 6 1 5-5z" />
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 </template>

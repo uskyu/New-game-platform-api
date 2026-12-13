@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
@@ -27,7 +27,6 @@ import AdminDepositLedger from '@/components/admin/AdminDepositLedger.vue'
 import AdminAnnouncements from '@/components/admin/AdminAnnouncements.vue'
 import AdminPublishApplications from '@/components/admin/AdminPublishApplications.vue'
 import AdminBoosterTags from '@/components/admin/AdminBoosterTags.vue'
-import AdminRiskBoosters from '@/components/admin/AdminRiskBoosters.vue'
 import Lightbox from '@/components/Lightbox.vue'
 import { useOrdersStore } from '@/stores/orders'
 import { useGamesStore } from '@/stores/games'
@@ -56,6 +55,9 @@ import {
 } from '@/utils/gameCatalog'
 import { useWithdrawalPayoutStore } from '@/stores/withdrawalPayout'
 import { PAYOUT_CATEGORIES, defaultBatchRemark } from '@/utils/withdrawalCategories'
+
+// 风控页体积较大且使用频率低，切到该模块时再加载，避免拖慢管理台首屏。
+const AdminRiskBoosters = defineAsyncComponent(() => import('@/components/admin/AdminRiskBoosters.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -1468,7 +1470,12 @@ onMounted(async () => {
     <AdminAnnouncements v-else-if="activeTab === 'announcements'" />
     <AdminPublishApplications v-else-if="activeTab === 'publishRequests'" />
     <AdminBoosterTags v-else-if="activeTab === 'boosterTags'" />
-    <AdminRiskBoosters v-else-if="activeTab === 'riskBoosters'" />
+    <Suspense v-else-if="activeTab === 'riskBoosters'">
+      <AdminRiskBoosters />
+      <template #fallback>
+        <section class="surface-card p-4 text-sm text-ink-2" aria-busy="true">正在加载风控分析…</section>
+      </template>
+    </Suspense>
 
     <section v-else-if="activeTab === 'orders'" class="surface-card admin-orders-panel">
       <div class="admin-orders-heading">

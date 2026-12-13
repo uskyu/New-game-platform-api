@@ -25,8 +25,8 @@ describe('钱包页售后提示条跳转售后订单（WalletView）', () => {
   })
 
   it('shows the 查看售后订单 button without leaving the after-sale notice', () => {
-    // 原提示文案保留，按钮改为「查看售后订单」并仅在存在进行中售后时出现
-    expect(walletSource).toMatch(/v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">售后处理中，暂不能提现，请等待售后结案/)
+    // 原提示文案迁到申请提现弹层，按钮仍仅在存在进行中售后时出现
+    expect(walletSource).toMatch(/v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">[\s\S]{0,100}售后处理中，暂不能提现，请等待售后结案/)
     expect(walletSource).toMatch(/v-if="pendingAfterSale"/)
     expect(walletSource).toMatch(/@click="openAfterSaleOrders"/)
     expect(walletSource).toMatch(/查看售后订单/)

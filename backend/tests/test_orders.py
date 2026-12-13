@@ -418,6 +418,56 @@ async def test_claim_search_by_boss_contact(
     assert mine.json()["total"] == 0
 
 
+async def test_unified_search_matches_boss_contact_only_in_authorized_scopes(
+    client: AsyncClient, admin_user: dict, booster_user: dict
+):
+    """The unified q field matches boss IDs in own orders/claims, not public hall."""
+    response = await client.post(
+        "/orders/create",
+        json={
+            "game_name": "三角洲行动",
+            "current_rank": "黄金",
+            "target_rank": "钻石",
+            "title": "统一搜索权限测试单",
+            "intro": "标题与需求不含联系 ID",
+            "price": "58.00",
+            "description_raw": "普通需求说明",
+            "boss_contact": "UnifiedBossOnly-721",
+        },
+        headers=auth_header(admin_user),
+    )
+    assert response.status_code == 201, response.text
+    order = response.json()
+
+    own_published = await client.get(
+        "/orders/",
+        params={"mine_published": "true", "q": "UnifiedBossOnly-721"},
+        headers=auth_header(admin_user),
+    )
+    assert own_published.status_code == 200, own_published.text
+    assert [item["id"] for item in own_published.json()["items"]] == [order["id"]]
+
+    public_hall = await client.get(
+        "/orders/",
+        params={"q": "UnifiedBossOnly-721"},
+        headers=auth_header(booster_user),
+    )
+    assert public_hall.status_code == 200, public_hall.text
+    assert order["id"] not in {item["id"] for item in public_hall.json()["items"]}
+
+    accepted = await client.put(
+        f"/orders/{order['id']}/accept", headers=auth_header(booster_user)
+    )
+    assert accepted.status_code == 200, accepted.text
+    own_claims = await client.get(
+        "/orders/claims/mine",
+        params={"q": "UnifiedBossOnly-721"},
+        headers=auth_header(booster_user),
+    )
+    assert own_claims.status_code == 200, own_claims.text
+    assert [item["order"]["id"] for item in own_claims.json()["items"]] == [order["id"]]
+
+
 async def test_deliver_requires_claimed_user(
     client: AsyncClient, admin_user: dict, registered_user: dict
 ):

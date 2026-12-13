@@ -27,6 +27,10 @@ const paginationComponentSource = readFileSync(
   new URL('../../components/CompactPagination.vue', import.meta.url),
   'utf8',
 )
+const mainCssSource = readFileSync(
+  new URL('../../assets/main.css', import.meta.url),
+  'utf8',
+)
 
 function compileSfc(source, filename) {
   const { descriptor, errors } = parse(source, { filename })
@@ -83,19 +87,35 @@ describe('message center layout contracts', () => {
   })
 
   it('uses the segmented tab bar with the capped unread badge', () => {
-    expect(messageCenterSource).toContain('class="tab-bar"')
+    expect(messageCenterSource).toContain('class="tab-bar message-center-tabs"')
+    expect(messageCenterSource).toContain('message-center-toolbar-scroll')
+    expect(messageCenterSource).toContain('message-center-toolbar-row')
+    expect(messageCenterSource).not.toContain('hero-panel')
     expect(messageCenterSource).toContain('tab-pill-active')
     expect(messageCenterSource).toContain("'tab-pill'")
     expect(messageCenterSource).toContain(':aria-pressed=')
+    expect(messageCenterSource).toContain(':aria-pressed="showUnreadOnly"')
     expect(messageCenterSource).toContain('<ChatUnreadBadge')
     expect(messageCenterSource).not.toContain('{{ chatUnread }}</span>')
     expect(messageCenterSource).not.toContain('{{ notifUnread }}</span>')
   })
 
-  it('summarizes unread counts with formatCount and an all-read state', () => {
-    expect(messageCenterSource).toContain('formatCount')
+  it('keeps notification actions and page summary in the shared toolbar', () => {
+    expect(messageCenterSource).toContain('只看未读')
     expect(messageCenterSource).toContain('全部已读')
-    expect(messageCenterSource).not.toContain('{{ chatUnread + notifUnread }} 条未读')
+    expect(messageCenterSource).toContain('formatCount(notifTotal)')
+    expect(messageCenterSource).toContain('formatCount(chatTotal)')
+    expect(messageCenterSource).toContain('@click="toggleUnreadFilter"')
+    expect(messageCenterSource).toContain('@click="handleMarkAllRead"')
+    expect(mainCssSource).toContain('.message-center-toolbar .message-center-tabs')
+    expect(mainCssSource).toContain('min-height: 44px;')
+  })
+
+  it('loads independent chat and notification data concurrently', () => {
+    expect(messageCenterSource).toMatch(/onMounted\(async \(\) => \{\s*await Promise\.all\(\[/)
+    expect(messageCenterSource).toContain('chatStore.fetchConversations()')
+    expect(messageCenterSource).toContain('chatStore.fetchUnreadSummary()')
+    expect(messageCenterSource).toContain('loadNotifPage(1)')
   })
 
   it('keeps CompactPagination overflow-safe and accessible', () => {
@@ -147,7 +167,31 @@ describe('conversation list contracts', () => {
   it('offers load more for order conversations beyond the first page', () => {
     expect(messageCenterSource).toContain('chatStore.loadMoreConversations')
     expect(messageCenterSource).toContain('chatTotal')
-    expect(messageCenterSource).toContain('已显示')
+    expect(messageCenterSource).not.toContain('已显示')
     expect(messageCenterSource).toContain('加载更早的对话')
+    expect(messageCenterSource).toContain('v-if="chatHasMore"')
+  })
+
+  it('keeps notification cards to a compact heading and two-line body', () => {
+    expect(messageCenterSource).toContain('message-notification-card')
+    expect(messageCenterSource).toContain('message-notification-content')
+    expect(messageCenterSource).toContain('line-clamp-2')
+    expect(messageCenterSource).toContain('formatTime(n.created_at)')
+    expect(messageCenterSource).toContain('message-notification-skeleton')
+  })
+
+  it('uses sibling buttons for opening and pinning compact conversations', () => {
+    const rowStart = conversationListSource.indexOf('v-for="conversation in sortedItems"')
+    const rowSource = conversationListSource.slice(rowStart)
+    const mainButtonEnd = rowSource.indexOf('</button>')
+    const pinButtonStart = rowSource.indexOf('class="chat-conversation-pin-control"')
+
+    expect(rowStart).toBeGreaterThan(-1)
+    expect(mainButtonEnd).toBeGreaterThan(-1)
+    expect(pinButtonStart).toBeGreaterThan(mainButtonEnd)
+    expect(rowSource).toContain('chat-conversation-main')
+    expect(rowSource).toContain('chat-conversation-pin-control')
+    expect(mainCssSource).toMatch(/\.chat-avatar \{\s*@apply flex h-8 w-8/)
+    expect(conversationListSource).toContain('class="space-y-1.5"')
   })
 })

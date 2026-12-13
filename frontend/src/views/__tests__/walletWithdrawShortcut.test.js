@@ -10,24 +10,26 @@ function compileView(source, id) {
   expect(() => compileScript(descriptor, { id })).not.toThrow()
 }
 
-describe('钱包页「提现」快捷入口（老板 2026-11-26 反馈）', () => {
+describe('钱包页申请提现弹层入口', () => {
   it('compiles WalletView', () => {
     compileView(walletSource, 'WalletView.vue')
   })
 
-  it('hero 区域在充值旁边提供提现按钮，点击滚动到申请提现区', () => {
-    expect(walletSource).toContain('@click="scrollToWithdraw"')
-    const buttonIndex = walletSource.indexOf('@click="scrollToWithdraw"')
+  it('hero 区域用高对比按钮打开申请提现弹层', () => {
+    expect(walletSource).toContain('@click="openWithdrawal"')
+    const buttonIndex = walletSource.indexOf('@click="openWithdrawal"')
     const button = walletSource.slice(buttonIndex - 400, buttonIndex + 160)
-    expect(button).toContain('btn-secondary')
-    expect(button).toContain('提现')
+    expect(button).toContain('btn-primary')
+    expect(button).toContain('申请提现')
+    expect(walletSource).toContain('class="modal-card modal-sheet !max-w-[560px]"')
+    expect(walletSource).toContain('@click.self="closeWithdrawal"')
   })
 
-  it('申请提现卡片是带滚动偏移的定位目标，并短暂高亮', () => {
-    expect(walletSource).toContain('id="withdraw-section"')
-    expect(walletSource).toContain('ref="withdrawSectionRef"')
-    expect(walletSource).toContain('scroll-mt-24')
-    expect(walletSource).toContain("scrollIntoView({ behavior: 'smooth', block: 'start' })")
-    expect(walletSource).toContain("'ring-2 ring-primary/40': withdrawHighlighted")
+  it('弹层保留原始验证、额度提示与二维码控件', () => {
+    expect(walletSource).toContain('validateWithdrawForm()')
+    expect(walletSource).toContain('withdrawQuotaNotice.blocked')
+    expect(walletSource).toContain('afterSaleWithdrawBlocked')
+    expect(walletSource).toContain('handleQrcodeChange')
+    expect(walletSource).toContain('当前有 1 次提现机会')
   })
 })

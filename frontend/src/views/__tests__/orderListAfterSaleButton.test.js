@@ -181,8 +181,8 @@ describe('钱包页售后禁提现（WalletView）', () => {
     const blocked = slice(walletSource, 'const afterSaleWithdrawBlocked = computed(', '\n)')
     expect(blocked).toMatch(/afterSalesStore\.hasPendingBoosterAfterSale/)
     expect(blocked).toMatch(/!authStore\.isAdmin/)
-    expect(walletSource).toMatch(/v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">售后处理中，暂不能提现，请等待售后结案/)
-    expect(walletSource).toMatch(/:disabled="submittingWithdrawal \|\| walletStore\.submitting \|\| withdrawQuotaNotice\.blocked \|\| afterSaleWithdrawBlocked"/)
+    expect(walletSource).toMatch(/v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">[\s\S]{0,100}售后处理中，暂不能提现，请等待售后结案/)
+    expect(walletSource).toMatch(/:disabled="withdrawalModalBusy \|\| withdrawQuotaNotice\.blocked \|\| afterSaleWithdrawBlocked \|\| currentChannelDisabled"/)
   })
 
   it('raises the same block when the backend rejects the submit with the after-sale copy', () => {

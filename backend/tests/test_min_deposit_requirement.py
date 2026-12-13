@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from app.models.order import Order
 from app.models.wallet import Wallet
+from app.services.order_service import OrderService
 from tests.conftest import auth_header
 
 MY_DEPOSIT = "/wallet/deposit"
@@ -181,9 +182,29 @@ async def test_gate_independent_of_deposit_mode_switch(
 
 
 async def test_hall_list_marks_accept_blocked(
-    client: AsyncClient, admin_user: dict, booster_user: dict
+    client: AsyncClient, admin_user: dict, booster_user: dict, monkeypatch
 ):
-    """大厅列表：不满足门槛的订单可见，但被标记为 accept_blocked 并给原因。"""
+    """普通页跳过钱包余额查询；有门槛时仍只查一次并正确标记。"""
+    balance_lookups = []
+    original_balance_lookup = OrderService.booster_deposit_balance
+
+    async def track_balance_lookup(self, booster_id: int):
+        balance_lookups.append(booster_id)
+        return await original_balance_lookup(self, booster_id)
+
+    monkeypatch.setattr(OrderService, "booster_deposit_balance", track_balance_lookup)
+
+    ordinary_order = await _make_order(client, admin_user)
+    ordinary_listing = await client.get(
+        "/orders/", params={"page": 1, "page_size": 100}, headers=auth_header(booster_user)
+    )
+    assert ordinary_listing.status_code == 200, ordinary_listing.text
+    ordinary_item = next(
+        item for item in ordinary_listing.json()["items"] if item["id"] == ordinary_order["id"]
+    )
+    assert ordinary_item["accept_blocked"] is False
+    assert balance_lookups == []
+
     order = await _make_order(client, admin_user, min_deposit_required="800")
 
     listing = await client.get(
@@ -193,6 +214,7 @@ async def test_hall_list_marks_accept_blocked(
     item = next(o for o in listing.json()["items"] if o["id"] == order["id"])
     assert item["accept_blocked"] is True
     assert "800" in item["accept_blocked_reason"]
+    assert balance_lookups == [booster_user["user"]["id"]]
 
 
 async def test_detail_exposes_booster_deposit_balance(

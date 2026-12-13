@@ -34,12 +34,6 @@ const notifPageCount = computed(() => {
   return Number.isFinite(pageCount) && pageCount > 0 ? pageCount : 1
 })
 
-const totalUnread = computed(() => chatUnread.value + notifUnread.value)
-const unreadSummary = computed(() => (
-  totalUnread.value === 0
-    ? '全部已读'
-    : `${formatCount(totalUnread.value)} 条未读`
-))
 const notifUnreadSummary = computed(() => (
   notifUnread.value > 0
     ? `${formatCount(notifUnread.value)} 条未读`
@@ -117,74 +111,98 @@ async function handleMarkAllRead() {
 }
 
 onMounted(async () => {
-  await chatStore.fetchConversations()
-  await chatStore.fetchUnreadSummary()
-  await loadNotifPage(1)
+  await Promise.all([
+    chatStore.fetchConversations(),
+    chatStore.fetchUnreadSummary(),
+    loadNotifPage(1),
+  ])
 })
 </script>
 
 <template>
-  <div class="page-shell space-y-6">
-    <!-- Header -->
-    <section class="hero-panel p-6 sm:p-8">
-      <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div class="space-y-2">
-          <p class="eyebrow">消息</p>
-          <h1 class="section-title">消息中心</h1>
-          <p class="mt-1 text-sm text-ink-2">
-            {{ unreadSummary }}
-          </p>
-        </div>
+  <div class="page-shell message-center-page">
+    <section class="surface-card message-center-toolbar p-4 sm:p-5" aria-label="消息中心工具栏">
+      <div class="message-center-toolbar-scroll">
+        <div class="message-center-toolbar-row">
+          <h1 class="shrink-0 text-base font-semibold text-ink-1 sm:text-lg">消息中心</h1>
 
-        <!-- Tab switcher -->
-        <div class="tab-bar" role="group" aria-label="消息中心分类">
-          <button
-            type="button"
-            class="flex items-center gap-2"
-            :class="activeTab === 'chat' ? 'tab-pill-active' : 'tab-pill'"
-            :aria-pressed="activeTab === 'chat'"
-            @click="switchTab('chat')"
+          <div class="tab-bar message-center-tabs" role="group" aria-label="消息中心分类">
+            <button
+              type="button"
+              class="message-center-tab flex items-center gap-1.5"
+              :class="activeTab === 'chat' ? 'tab-pill-active' : 'tab-pill'"
+              :aria-pressed="activeTab === 'chat'"
+              @click="switchTab('chat')"
+            >
+              <span>聊天</span>
+              <ChatUnreadBadge :count="chatUnread" />
+            </button>
+            <button
+              type="button"
+              class="message-center-tab flex items-center gap-1.5"
+              :class="activeTab === 'notifications' ? 'tab-pill-active' : 'tab-pill'"
+              :aria-pressed="activeTab === 'notifications'"
+              @click="switchTab('notifications')"
+            >
+              <span>通知</span>
+              <ChatUnreadBadge :count="notifUnread" />
+            </button>
+          </div>
+
+          <span
+            v-if="activeTab === 'chat' && chatTotal > 0"
+            class="hidden shrink-0 text-xs text-ink-3 md:inline-flex"
           >
-            <span>聊天</span>
-            <ChatUnreadBadge :count="chatUnread" />
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-2"
-            :class="activeTab === 'notifications' ? 'tab-pill-active' : 'tab-pill'"
-            :aria-pressed="activeTab === 'notifications'"
-            @click="switchTab('notifications')"
+            {{ formatCount(chatTotal) }} 个对话
+          </span>
+          <span
+            v-else-if="activeTab === 'notifications'"
+            class="hidden shrink-0 text-xs text-ink-3 md:inline-flex"
           >
-            <span>通知</span>
-            <ChatUnreadBadge :count="notifUnread" />
-          </button>
+            {{ formatCount(notifTotal) }} 条通知 · {{ notifUnreadSummary }}
+          </span>
+
+          <template v-if="activeTab === 'notifications'">
+            <button
+              type="button"
+              class="btn-ghost message-center-action !px-3"
+              :class="showUnreadOnly ? 'ring-1 ring-primary' : ''"
+              :aria-pressed="showUnreadOnly"
+              @click="toggleUnreadFilter"
+            >
+              {{ showUnreadOnly ? '查看全部' : '只看未读' }}
+            </button>
+            <button
+              v-if="notifUnread > 0"
+              type="button"
+              class="btn-secondary message-center-action !px-3"
+              @click="handleMarkAllRead"
+            >
+              全部已读
+            </button>
+          </template>
+          <router-link
+            v-else
+            to="/orders"
+            class="btn-ghost message-center-action !px-3"
+          >
+            返回订单
+          </router-link>
         </div>
       </div>
     </section>
 
     <!-- Chat Tab -->
     <template v-if="activeTab === 'chat'">
-      <section class="surface-card cyber-corner p-5 sm:p-6 lg:p-8">
-        <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p class="text-sm uppercase tracking-[0.12em] text-primary">列表</p>
-            <h2 class="mt-2 text-2xl font-semibold text-ink-1">对话</h2>
-          </div>
-          <router-link to="/orders" class="btn-ghost !px-4">返回订单</router-link>
-        </div>
-
+      <section class="space-y-2.5">
         <ChatConversationList
           :conversations="conversations"
           :loading="chatLoading"
           @select="openConversation"
         />
 
-        <div v-if="chatTotal > 0" class="mt-5 flex flex-col items-center gap-2.5">
-          <p class="text-xs text-ink-3">
-            共 {{ formatCount(chatTotal) }} 个对话，已显示 {{ conversations.length }} 个
-          </p>
+        <div v-if="chatHasMore" class="flex justify-center pt-1">
           <button
-            v-if="chatHasMore"
             type="button"
             class="btn-secondary min-h-[44px] !px-5"
             :disabled="chatLoadingMore"
@@ -198,36 +216,15 @@ onMounted(async () => {
 
     <!-- Notifications Tab -->
     <template v-if="activeTab === 'notifications'">
-      <section class="surface-card p-5 sm:p-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <p class="text-sm text-ink-2">
-            共 {{ formatCount(notifTotal) }} 条通知，{{ notifUnreadSummary }}
-          </p>
-          <div class="flex gap-3">
-            <button
-              class="btn-ghost !px-4"
-              :class="showUnreadOnly ? 'ring-1 ring-primary' : ''"
-              @click="toggleUnreadFilter"
-            >
-              {{ showUnreadOnly ? '查看全部' : '只看未读' }}
-            </button>
-            <button
-              v-if="notifUnread > 0"
-              class="btn-secondary !px-4"
-              @click="handleMarkAllRead"
-            >
-              全部已读
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section v-if="notifLoading" class="space-y-3" aria-busy="true">
-        <div v-for="n in 5" :key="`notif-skeleton-${n}`" class="info-tile flex items-start gap-4">
-          <div class="skeleton h-8 w-8 shrink-0 !rounded-full"></div>
-          <div class="flex-1 space-y-2.5">
-            <div class="skeleton-line h-3.5 w-1/3"></div>
-            <div class="skeleton-line h-3 w-2/3"></div>
+      <section v-if="notifLoading" class="space-y-2" aria-busy="true">
+        <div v-for="n in 5" :key="`notif-skeleton-${n}`" class="message-notification-skeleton">
+          <div class="skeleton h-6 w-6 shrink-0 !rounded-full"></div>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="flex items-center justify-between gap-3">
+              <div class="skeleton-line h-3.5 w-2/3"></div>
+              <div class="skeleton-line h-3 w-12 shrink-0"></div>
+            </div>
+            <div class="skeleton-line h-3 w-4/5"></div>
           </div>
         </div>
       </section>
@@ -238,24 +235,31 @@ onMounted(async () => {
         <p class="empty-state__copy">订单进展和系统公告都会推送到这里。</p>
       </section>
 
-      <section v-else class="space-y-3">
+      <section v-else class="space-y-2">
         <button
           v-for="n in notifications"
           :key="n.id"
           type="button"
-          class="surface-card flex w-full items-start gap-4 !rounded-tile p-4 text-left transition-colors duration-base hover:bg-surface-3 sm:p-5"
+          class="surface-card message-notification-card flex w-full items-start gap-3 !rounded-tile p-4 text-left transition-colors duration-base hover:bg-surface-3 sm:gap-4 sm:p-5"
           :class="n.is_read ? 'opacity-60' : 'border-l-2 !border-l-primary'"
           @click="handleNotifClick(n)"
         >
-          <span class="mt-0.5 text-2xl">{{ typeMeta(n.type).icon }}</span>
+          <span class="shrink-0 text-lg" aria-hidden="true">{{ typeMeta(n.type).icon }}</span>
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
-              <span class="text-xs text-primary">{{ typeMeta(n.type).label }}</span>
-              <span v-if="!n.is_read" class="h-2 w-2 rounded-full bg-primary"></span>
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="shrink-0 text-[11px] text-primary">{{ typeMeta(n.type).label }}</span>
+              <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-ink-1">{{ n.title }}</h2>
+              <span class="shrink-0 whitespace-nowrap text-[11px] text-ink-3">{{ formatTime(n.created_at) }}</span>
+              <span
+                v-if="!n.is_read"
+                class="h-2 w-2 shrink-0 rounded-full bg-primary"
+                role="img"
+                aria-label="未读"
+              ></span>
             </div>
-            <h3 class="mt-1 text-sm font-semibold text-ink-1">{{ n.title }}</h3>
-            <p class="mt-1 text-sm text-ink-2">{{ n.content }}</p>
-            <p class="mt-2 text-xs text-ink-3">{{ formatTime(n.created_at) }}</p>
+            <p class="message-notification-content mt-1 line-clamp-2 text-sm leading-5 text-ink-2">
+              {{ n.content }}
+            </p>
           </div>
         </button>
       </section>

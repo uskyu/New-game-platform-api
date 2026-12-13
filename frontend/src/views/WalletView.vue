@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
@@ -28,20 +28,10 @@ const ordersStore = useOrdersStore()
 const afterSalesStore = useAfterSalesStore()
 const withdrawalSettings = useWithdrawalSettingsStore()
 
-// 钱包头部「提现」快捷入口：新用户常常不知道页面下方还有申请提现区，
-// 点按钮直接平滑滚过去，并短暂高亮目标卡片，避免只跳转、找不到落点。
-const withdrawSectionRef = ref(null)
-const withdrawHighlighted = ref(false)
-let withdrawHighlightTimer = null
-
-function scrollToWithdraw() {
-  withdrawSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  withdrawHighlighted.value = true
-  if (withdrawHighlightTimer) window.clearTimeout(withdrawHighlightTimer)
-  withdrawHighlightTimer = window.setTimeout(() => {
-    withdrawHighlighted.value = false
-  }, 1800)
-}
+const showWithdrawalModal = ref(false)
+const withdrawModalTrigger = ref(null)
+const withdrawAmountInput = ref(null)
+let previousBodyOverflow = ''
 
 // 到账倒计时按秒跳动：now 用服务器校准时间（设备本地时钟可能偏差数秒）
 const now = ref(serverNow())
@@ -159,22 +149,19 @@ async function submitRecharge() {
   rechargeMessage.value = { type: 'success', text: '正在跳转到支付页面…' }
   showRechargeModal.value = false
   submitPayForm(result.data?.pay_url, result.data?.params)
-  await Promise.all([walletStore.fetchMyRecharges({ page: 1 }), walletStore.fetchWallet()])
+  await Promise.all([loadHistory('recharges', 1, true), walletStore.fetchWallet()])
 }
 
 function handleRechargesPage(page) {
   if (page < 1 || page > myRechargesPagination.value.pages || page === myRechargesPagination.value.page) {
     return
   }
-  walletStore.fetchMyRecharges({ page })
+  loadHistory('recharges', page, true)
 }
 
 async function fetchRechargeData() {
   // 管理员同样可以充值（便于联调），因此不做角色区分
-  await Promise.all([
-    walletStore.fetchRechargeConfig(),
-    walletStore.fetchMyRecharges({ page: 1 }),
-  ])
+  await walletStore.fetchRechargeConfig()
 }
 
 // ── 保证金：可用余额转入保证金，按门槛匹配阶梯权益 ──
@@ -322,6 +309,31 @@ const QRCODE_MAX_SIZE = 10 * 1024 * 1024
 
 // 仅支付宝 / 微信渠道显示上传控件；切换渠道保留已传二维码，仅按渠道显隐
 const showQrcodeUpload = computed(() => ['ALIPAY', 'WECHAT'].includes(withdrawForm.value.channel))
+const withdrawalModalBusy = computed(() => submittingWithdrawal.value || qrcodeUploading.value || walletStore.submitting)
+
+function openWithdrawal() {
+  formErrors.value = {}
+  qrcodeError.value = ''
+  withdrawMessage.value = { type: '', text: '' }
+  showWithdrawalModal.value = true
+}
+
+function closeWithdrawal() {
+  if (withdrawalModalBusy.value) return
+  showWithdrawalModal.value = false
+  nextTick(() => withdrawModalTrigger.value?.focus())
+}
+
+watch(showWithdrawalModal, async (isOpen) => {
+  if (!isOpen) {
+    document.body.style.overflow = previousBodyOverflow
+    return
+  }
+  previousBodyOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+  await nextTick()
+  withdrawAmountInput.value?.focus()
+})
 
 async function handleQrcodeChange(event) {
   const file = event.target.files?.[0]
@@ -414,6 +426,56 @@ const myWithdrawals = computed(() => walletStore.myWithdrawals)
 const myWithdrawalsPagination = computed(() => walletStore.myWithdrawalsPagination)
 const myRecharges = computed(() => walletStore.myRecharges)
 const myRechargesPagination = computed(() => walletStore.myRechargesPagination)
+const activeHistoryFilter = ref('transactions')
+const historyLoaded = ref({ transactions: false, recharges: false, withdrawals: false })
+const historyError = ref('')
+const WALLET_HISTORY_PAGE_SIZE = 6
+const historyFilterOptions = [
+  { id: 'transactions', label: '资金流水' },
+  { id: 'recharges', label: '充值记录' },
+  { id: 'withdrawals', label: '提现记录' },
+]
+const activeHistoryLabel = computed(() =>
+  historyFilterOptions.find((item) => item.id === activeHistoryFilter.value)?.label || '资金流水'
+)
+const historyPagination = computed(() => {
+  if (activeHistoryFilter.value === 'recharges') return myRechargesPagination.value
+  if (activeHistoryFilter.value === 'withdrawals') return myWithdrawalsPagination.value
+  return transactionsPagination.value
+})
+const historyLoading = computed(() => {
+  if (activeHistoryFilter.value === 'recharges') return walletStore.myRechargesLoading
+  if (activeHistoryFilter.value === 'withdrawals') return walletStore.myWithdrawalsLoading
+  return walletStore.transactionsLoading
+})
+let historyRequestId = 0
+
+async function loadHistory(filter = activeHistoryFilter.value, page = 1, force = false) {
+  if (activeHistoryFilter.value === filter) historyError.value = ''
+  if (!force && page === 1 && historyLoaded.value[filter]) return
+  const requestId = ++historyRequestId
+
+  const options = { page, pageSize: WALLET_HISTORY_PAGE_SIZE }
+  let result
+  if (filter === 'recharges') result = await walletStore.fetchMyRecharges(options)
+  else if (filter === 'withdrawals') result = await walletStore.fetchMyWithdrawals(options)
+  else result = await walletStore.fetchTransactions(options)
+
+  if (result?.success) {
+    historyLoaded.value = { ...historyLoaded.value, [filter]: true }
+  } else if (activeHistoryFilter.value === filter && requestId === historyRequestId) {
+    historyError.value = result?.error || '记录加载失败，请重试'
+  }
+  return result
+}
+
+function handleHistoryFilterChange() {
+  loadHistory(activeHistoryFilter.value, 1)
+}
+
+function refreshWalletHistory() {
+  return loadHistory(activeHistoryFilter.value, historyPagination.value.page, true)
+}
 
 function messageClass(type) {
   if (type === 'success') return 'message-success'
@@ -493,12 +555,12 @@ async function submitWithdrawal() {
     }
     formErrors.value = {}
     removeQrcode()
-    await Promise.all([
-      walletStore.fetchWallet(),
-      walletStore.fetchMyWithdrawals({ page: 1 }),
-      walletStore.fetchTransactions({ page: 1 }),
-      walletStore.fetchQuota(),
-    ])
+    const historyRefreshes = []
+    if (historyLoaded.value.transactions) historyRefreshes.push(loadHistory('transactions', 1, true))
+    if (historyLoaded.value.withdrawals) historyRefreshes.push(loadHistory('withdrawals', 1, true))
+    await Promise.all([refreshAll(), ...historyRefreshes])
+    submittingWithdrawal.value = false
+    showWithdrawalModal.value = false
   } else {
     withdrawMessage.value = { type: 'error', text: result.error || '提交失败' }
     // 后端也以售后文案拒绝时（进行中售后列表还没刷新到的竞态），就地抬起冻结提示
@@ -513,21 +575,19 @@ function handleTransactionsPage(page) {
   if (page < 1 || page > transactionsPagination.value.pages || page === transactionsPagination.value.page) {
     return
   }
-  walletStore.fetchTransactions({ page })
+  loadHistory('transactions', page, true)
 }
 
 function handleWithdrawalsPage(page) {
   if (page < 1 || page > myWithdrawalsPagination.value.pages || page === myWithdrawalsPagination.value.page) {
     return
   }
-  walletStore.fetchMyWithdrawals({ page })
+  loadHistory('withdrawals', page, true)
 }
 
 async function refreshAll() {
   await Promise.all([
     walletStore.fetchWallet(),
-    walletStore.fetchTransactions({ page: 1 }),
-    walletStore.fetchMyWithdrawals({ page: 1 }),
     walletStore.fetchQuota(),
   ])
 }
@@ -541,7 +601,7 @@ onMounted(() => {
   // 并行拉取：钱包数据与审核中报名单互不依赖，串行会放大远程库延迟
   // 渠道开关单独一路：拉不到（如 403）不阻塞页面，isChannelEnabled 会按默认全开兜底
   // 售后闸门同样单独一路：拉不到只当无进行中售后，不阻塞钱包页
-  Promise.all([refreshAll(), fetchReviewClaims(), fetchRechargeData(), fetchDepositData(), withdrawalSettings.fetchChannels(), fetchAfterSaleGuard()])
+  Promise.all([refreshAll(), loadHistory('transactions', 1), fetchReviewClaims(), fetchRechargeData(), fetchDepositData(), withdrawalSettings.fetchChannels(), fetchAfterSaleGuard()])
   countdownTimer = window.setInterval(() => {
     now.value = serverNow()
   }, 1000)
@@ -549,32 +609,32 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (countdownTimer) window.clearInterval(countdownTimer)
-  if (withdrawHighlightTimer) window.clearTimeout(withdrawHighlightTimer)
+  if (showWithdrawalModal.value) document.body.style.overflow = previousBodyOverflow
 })
 </script>
 
 <template>
-  <div class="page-shell space-y-6">
-    <section class="hero-panel p-5 sm:p-6 lg:p-8">
-      <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-        <div class="space-y-3">
-          <p class="eyebrow">资金中心</p>
+  <div class="page-shell space-y-4 sm:space-y-6">
+    <section class="hero-panel p-4 sm:p-5">
+      <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <h1 class="section-title">我的钱包</h1>
-          <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               v-if="rechargeConfig.enabled"
               type="button"
-              class="btn-primary min-h-[44px] !px-6"
+              class="btn-primary min-h-[44px] !px-4 sm:!px-6"
               @click="openRecharge"
             >
               充值
             </button>
             <button
               type="button"
-              class="btn-secondary min-h-[44px] !px-6"
-              @click="scrollToWithdraw"
+              ref="withdrawModalTrigger"
+              class="btn-primary min-h-[44px] !px-4 sm:!px-6"
+              @click="openWithdrawal"
             >
-              提现
+              申请提现
             </button>
           </div>
         </div>
@@ -589,8 +649,194 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <div v-if="withdrawMessage.type === 'success' && withdrawMessage.text" class="message-success">
+      {{ withdrawMessage.text }}
+    </div>
+
+    <section class="surface-card p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="text-lg font-semibold text-ink-1 sm:text-xl">账户记录</h2>
+          <p class="mt-0.5 text-xs text-ink-3">{{ activeHistoryLabel }} · {{ historyLoaded[activeHistoryFilter] ? formatCount(historyPagination.total) + ' 条' : '等待加载' }}</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <label class="sr-only" for="wallet-history-filter">筛选账户记录</label>
+          <select
+            id="wallet-history-filter"
+            v-model="activeHistoryFilter"
+            class="input min-h-[44px] w-[138px] py-2 text-sm sm:w-[160px]"
+            @change="handleHistoryFilterChange"
+          >
+            <option v-for="option in historyFilterOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+          </select>
+          <button
+            type="button"
+            class="btn-ghost min-h-[44px] shrink-0 !px-3 text-sm sm:!px-4"
+            :disabled="historyLoading"
+            @click="refreshWalletHistory"
+          >
+            {{ historyLoading ? '加载中…' : '刷新' }}
+          </button>
+        </div>
+      </div>
+
+      <div
+        :id="`wallet-history-panel-${activeHistoryFilter}`"
+        class="mt-3 min-w-0"
+        role="region"
+        aria-label="账户记录列表"
+        aria-live="polite"
+      >
+        <div v-if="historyError" class="message-error mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span>{{ historyError }}</span>
+          <button type="button" class="filter-pill shrink-0" :disabled="historyLoading" @click="refreshWalletHistory">重试</button>
+        </div>
+
+        <template v-if="activeHistoryFilter === 'transactions'">
+          <div v-if="walletStore.transactionsLoading" aria-busy="true">
+            <div class="wallet-history-progress" role="status" aria-label="正在加载记录"><span></span></div>
+          </div>
+
+          <div v-else-if="!transactions.length" class="empty-state">
+            <div class="empty-state__icon" aria-hidden="true">🧾</div>
+            <h3 class="empty-state__title">暂无流水记录</h3>
+            <p class="empty-state__copy">接单收入、提现和调账都会记录在这里。</p>
+          </div>
+
+          <div v-else class="space-y-2">
+            <article
+              v-for="item in transactions"
+              :key="item.id"
+              class="info-tile !p-3 transition-colors duration-base hover:bg-surface-3 sm:!p-4"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex min-w-0 items-center gap-2">
+                  <span class="tag flex-none">{{ getTransactionTypeLabel(item.type) }}</span>
+                  <p class="truncate text-sm text-ink-2">{{ item.remark || '—' }}</p>
+                </div>
+                <p class="shrink-0 text-base font-semibold tabular-nums sm:text-lg" :class="transactionAmountClass(item)">
+                  {{ transactionAmountText(item) }}
+                </p>
+              </div>
+              <div class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-ink-3">
+                <p>{{ formatDateTime(item.created_at) }}</p>
+                <p>变动后 {{ formatPrice(item.balance_after) }}</p>
+              </div>
+            </article>
+          </div>
+
+          <div v-if="transactionsPagination.pages > 1" class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p class="text-sm text-ink-2">
+              {{ transactionsPagination.page }} / {{ transactionsPagination.pages }} · {{ formatCount(transactionsPagination.total) }} 条
+            </p>
+            <div class="flex items-center gap-2">
+              <button class="btn-secondary min-h-[44px] !px-4" :disabled="transactionsPagination.page <= 1" @click="handleTransactionsPage(transactionsPagination.page - 1)">上一页</button>
+              <button class="btn-secondary min-h-[44px] !px-4" :disabled="transactionsPagination.page >= transactionsPagination.pages" @click="handleTransactionsPage(transactionsPagination.page + 1)">下一页</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="activeHistoryFilter === 'recharges'">
+          <div v-if="walletStore.myRechargesLoading" aria-busy="true">
+            <div class="wallet-history-progress" role="status" aria-label="正在加载记录"><span></span></div>
+          </div>
+
+          <div v-else-if="!myRecharges.length" class="empty-state">
+            <div class="empty-state__icon" aria-hidden="true">💳</div>
+            <h3 class="empty-state__title">暂无充值记录</h3>
+            <p class="empty-state__copy">充值订单创建后，支付状态会显示在这里。</p>
+          </div>
+
+          <div v-else class="space-y-2">
+            <article
+              v-for="item in myRecharges"
+              :key="item.id"
+              class="info-tile !p-3 transition-colors duration-base hover:bg-surface-3 sm:!p-4"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <p class="text-base font-semibold tabular-nums text-price">{{ formatPrice(item.amount) }}</p>
+                <span :class="['tag shrink-0', getRechargeStatusMeta(item.status).tagClass]">
+                  {{ getRechargeStatusMeta(item.status).label }}
+                </span>
+              </div>
+              <div class="mt-2 flex items-center justify-between gap-3 text-xs text-ink-3">
+                <p class="min-w-0 truncate text-ink-2">
+                  {{ getRechargeMethodLabel(item.payment_method) }} · 单号 {{ item.trade_no || '-' }}
+                </p>
+                <p class="shrink-0">创建于 {{ formatDateTime(item.created_at) }}</p>
+              </div>
+              <p v-if="item.paid_at" class="mt-1.5 text-xs text-ink-3">到账于 {{ formatDateTime(item.paid_at) }}</p>
+            </article>
+          </div>
+
+          <div v-if="myRechargesPagination.pages > 1" class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p class="text-sm text-ink-2">
+              {{ myRechargesPagination.page }} / {{ myRechargesPagination.pages }} · {{ formatCount(myRechargesPagination.total) }} 条
+            </p>
+            <div class="flex items-center gap-2">
+              <button class="btn-secondary min-h-[44px] !px-4" :disabled="myRechargesPagination.page <= 1" @click="handleRechargesPage(myRechargesPagination.page - 1)">上一页</button>
+              <button class="btn-secondary min-h-[44px] !px-4" :disabled="myRechargesPagination.page >= myRechargesPagination.pages" @click="handleRechargesPage(myRechargesPagination.page + 1)">下一页</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div v-if="walletStore.myWithdrawalsLoading" aria-busy="true">
+            <div class="wallet-history-progress" role="status" aria-label="正在加载记录"><span></span></div>
+          </div>
+
+          <div v-else-if="!myWithdrawals.length" class="empty-state">
+            <div class="empty-state__icon" aria-hidden="true">💸</div>
+            <h3 class="empty-state__title">暂无提现记录</h3>
+            <p class="empty-state__copy">提交提现申请后，审核进度会显示在这里。</p>
+          </div>
+
+          <div v-else class="space-y-2">
+            <article
+              v-for="item in myWithdrawals"
+              :key="item.id"
+              class="info-tile !p-3 transition-colors duration-base hover:bg-surface-3 sm:!p-4"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <p class="text-base font-semibold tabular-nums text-price">{{ formatPrice(item.amount) }}</p>
+                <span :class="['tag shrink-0', getWithdrawalStatusTagClass(item.status)]">
+                  {{ getWithdrawalStatusLabel(item.status) }}
+                </span>
+              </div>
+              <div class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-ink-3">
+                <p class="min-w-0 truncate text-ink-2">
+                  {{ getChannelLabel(item.channel) }} · {{ item.account_name || '-' }} · {{ item.account_no || '-' }}
+                </p>
+                <p class="shrink-0">申请于 {{ formatDateTime(item.created_at) }}</p>
+              </div>
+              <p v-if="Number(item.fee_amount) > 0" class="mt-1.5 text-xs tabular-nums text-ink-2">
+                手续费 {{ formatPrice(item.fee_amount) }}（{{ Number(item.fee_rate) }}%）· 实际到账 {{ formatPrice(item.net_amount) }}
+              </p>
+              <p v-if="item.paid_at" class="mt-1.5 text-xs text-ink-3">打款于 {{ formatDateTime(item.paid_at) }}</p>
+              <div v-if="item.status === 'REJECTED' && item.reject_reason" class="message-error mt-2">
+                驳回原因：{{ item.reject_reason }}
+              </div>
+              <div v-if="item.payment_reference && ['APPROVED', 'PAID'].includes(item.status)" class="message-info mt-2">
+                打款流水号：{{ item.payment_reference }}
+              </div>
+            </article>
+          </div>
+
+          <div v-if="myWithdrawalsPagination.pages > 1" class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p class="text-sm text-ink-2">
+              {{ myWithdrawalsPagination.page }} / {{ myWithdrawalsPagination.pages }} · {{ formatCount(myWithdrawalsPagination.total) }} 条
+            </p>
+            <div class="flex items-center gap-2">
+              <button class="btn-secondary min-h-[44px] !px-4" :disabled="myWithdrawalsPagination.page <= 1" @click="handleWithdrawalsPage(myWithdrawalsPagination.page - 1)">上一页</button>
+              <button class="btn-secondary min-h-[44px] !px-4" :disabled="myWithdrawalsPagination.page >= myWithdrawalsPagination.pages" @click="handleWithdrawalsPage(myWithdrawalsPagination.page + 1)">下一页</button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </section>
+
     <!-- 审核中订单：已交付汇报、等待订单发布人审核打款的接单记录 -->
-    <section v-if="!authStore.isAdmin" class="surface-card p-4 sm:p-6 lg:p-8">
+    <section v-if="!authStore.isAdmin" class="surface-card p-4 sm:p-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold text-ink-1">交付结算中的订单</h2>
         <div class="flex flex-wrap justify-end gap-2 text-xs font-semibold tabular-nums">
@@ -641,29 +887,28 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <div class="wallet-grid">
     <!-- 保证金：可用余额转入保证金，按门槛匹配阶梯权益 -->
-    <section v-if="!authStore.isAdmin && showDepositCard" class="surface-card border-primary/30 p-4 sm:p-6 lg:p-8">
+    <section v-if="!authStore.isAdmin && showDepositCard" class="surface-card border-primary/30 p-4 sm:p-5">
       <div class="flex items-center justify-between gap-4">
         <div>
-          <h2 class="text-2xl font-semibold text-ink-1">保证金权益</h2>
+          <h2 class="text-lg font-semibold text-ink-1 sm:text-xl">保证金权益</h2>
           <p class="mt-1 text-sm text-ink-2">余额越充足，接单等待越短、结账越快。</p>
         </div>
         <router-link :to="{ name: 'deposit' }" class="btn-primary !px-4 !py-2 text-sm">查看权益 →</router-link>
       </div>
 
-      <div class="mt-6 grid gap-4 sm:grid-cols-3">
-        <article class="info-tile !p-4">
+      <div class="mt-4 grid gap-3 sm:grid-cols-3">
+        <article class="info-tile !p-3 sm:!p-4">
           <p class="text-xs uppercase tracking-[0.16em] text-ink-2">保证金余额</p>
-          <p class="mt-2 text-xl font-semibold tabular-nums text-ink-1">{{ formatPrice(depositOverview?.deposit_balance) }}</p>
+          <p class="mt-1.5 text-lg font-semibold tabular-nums text-ink-1 sm:text-xl">{{ formatPrice(depositOverview?.deposit_balance) }}</p>
         </article>
-        <article class="info-tile !p-4">
+        <article class="info-tile !p-3 sm:!p-4">
           <p class="text-xs uppercase tracking-[0.16em] text-ink-2">当前档位</p>
-          <p class="mt-2 text-xl font-semibold tabular-nums text-ink-1">{{ depositTierText }}</p>
+          <p class="mt-1.5 text-lg font-semibold tabular-nums text-ink-1 sm:text-xl">{{ depositTierText }}</p>
         </article>
-        <article class="info-tile !p-4">
+        <article class="info-tile !p-3 sm:!p-4">
           <p class="text-xs uppercase tracking-[0.16em] text-ink-2">可用余额</p>
-          <p class="mt-2 text-xl font-semibold tabular-nums text-ink-1">{{ formatPrice(depositOverview?.available_balance) }}</p>
+          <p class="mt-1.5 text-lg font-semibold tabular-nums text-ink-1 sm:text-xl">{{ formatPrice(depositOverview?.available_balance) }}</p>
         </article>
       </div>
 
@@ -677,7 +922,7 @@ onUnmounted(() => {
         {{ depositMessage.text }}
       </div>
 
-      <div class="mt-6 grid max-w-3xl gap-6 sm:grid-cols-2">
+      <div class="mt-4 grid max-w-3xl gap-4 sm:grid-cols-2">
         <form v-if="depositOverview?.enabled" class="grid content-start gap-3" @submit.prevent="submitDepositTransfer">
           <div>
             <label class="label" for="deposit-amount">转入保证金（元）</label>
@@ -736,322 +981,7 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <section v-if="rechargeConfig.enabled || myRecharges.length" class="surface-card p-4 sm:p-6 lg:p-8">
-      <h2 class="text-2xl font-semibold text-ink-1">我的充值记录</h2>
 
-      <div v-if="walletStore.myRechargesLoading" class="mt-6 space-y-3" aria-busy="true">
-        <div v-for="n in 3" :key="`rc-skeleton-${n}`" class="info-tile flex items-center justify-between gap-4">
-          <div class="skeleton-line h-4 w-40"></div>
-          <div class="skeleton-line h-6 w-20"></div>
-        </div>
-      </div>
-
-      <div v-else-if="!myRecharges.length" class="empty-state mt-6">
-        <div class="empty-state__icon" aria-hidden="true">💳</div>
-        <h3 class="empty-state__title">暂无充值记录</h3>
-        <p class="empty-state__copy">充值订单创建后，支付状态会显示在这里。</p>
-      </div>
-
-      <div v-else class="mt-6 space-y-3">
-        <article
-          v-for="item in myRecharges"
-          :key="item.id"
-          class="info-tile !p-5 transition-colors duration-base hover:bg-surface-3"
-        >
-          <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="space-y-2">
-              <p class="text-xl font-semibold tabular-nums text-price">{{ formatPrice(item.amount) }}</p>
-              <p class="text-sm text-ink-2">
-                {{ getRechargeMethodLabel(item.payment_method) }} · 单号 {{ item.trade_no || '-' }}
-              </p>
-              <p class="text-xs text-ink-3">创建于 {{ formatDateTime(item.created_at) }}</p>
-            </div>
-
-            <div class="flex flex-col items-end gap-2">
-              <span :class="['tag', getRechargeStatusMeta(item.status).tagClass]">
-                {{ getRechargeStatusMeta(item.status).label }}
-              </span>
-              <p v-if="item.paid_at" class="text-xs text-ink-3">到账于 {{ formatDateTime(item.paid_at) }}</p>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <div v-if="myRechargesPagination.pages > 1" class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <p class="text-sm text-ink-2">
-          {{ myRechargesPagination.page }} / {{ myRechargesPagination.pages }} · {{ formatCount(myRechargesPagination.total) }} 条
-        </p>
-        <div class="flex items-center gap-2">
-          <button class="btn-secondary !px-4 !py-2" :disabled="myRechargesPagination.page <= 1" @click="handleRechargesPage(myRechargesPagination.page - 1)">上一页</button>
-          <button class="btn-secondary !px-4 !py-2" :disabled="myRechargesPagination.page >= myRechargesPagination.pages" @click="handleRechargesPage(myRechargesPagination.page + 1)">下一页</button>
-        </div>
-      </div>
-    </section>
-
-    <section
-      id="withdraw-section"
-      ref="withdrawSectionRef"
-      class="surface-card scroll-mt-24 p-4 transition-shadow duration-base sm:p-6 lg:p-8"
-      :class="{ 'ring-2 ring-primary/40': withdrawHighlighted }"
-    >
-      <div class="flex items-center justify-between gap-4">
-        <h2 class="text-2xl font-semibold text-ink-1">申请提现</h2>
-        <button class="btn-secondary !px-4 !py-2" :disabled="walletStore.walletLoading" @click="refreshAll">
-          刷新
-        </button>
-      </div>
-
-      <div v-if="withdrawMessage.text" class="mt-4" :class="messageClass(withdrawMessage.type)">
-        {{ withdrawMessage.text }}
-      </div>
-
-      <div v-if="withdrawQuotaNotice.text" class="message-info mt-4">{{ withdrawQuotaNotice.text }}</div>
-
-      <!-- 售后进行中冻结提现：与提现机会提示同款位置/样式 -->
-      <div v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">售后处理中，暂不能提现，请等待售后结案<button
-        v-if="pendingAfterSale"
-        type="button"
-        class="btn-ghost ml-2 !px-3 !py-1 !text-xs"
-        @click="openAfterSaleOrders"
-      >
-        查看售后订单
-      </button></div>
-
-      <form class="mt-6 grid gap-5 lg:grid-cols-2" @submit.prevent="submitWithdrawal">
-        <div>
-          <label class="label" for="withdraw-amount">提现金额（元）</label>
-          <input
-            id="withdraw-amount"
-            v-model="withdrawForm.amount"
-            type="number"
-            min="1"
-            step="1"
-            class="input"
-            :class="{ 'input-error': formErrors.amount }"
-            placeholder="最低 1 元，需为整数"
-            @input="formErrors.amount = ''"
-          />
-          <p v-if="formErrors.amount" class="mt-2 text-xs text-danger">{{ formErrors.amount }}</p>
-        </div>
-
-        <!-- 手续费明细：仅后台配置了费率时显示，提交前让用户看清楚实际到账 -->
-        <div
-          v-if="withdrawalFeeRate > 0 && withdrawalAmountValue > 0"
-          class="rounded-tile border border-line-1 bg-surface-2 p-4 text-sm lg:col-span-2"
-        >
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-ink-2">提现金额</span>
-            <span class="tabular-nums text-ink-1">{{ formatPrice(withdrawalAmountValue) }}</span>
-          </div>
-          <div class="mt-2 flex items-center justify-between gap-3">
-            <span class="text-ink-2">手续费（{{ withdrawalFeeRate }}%）</span>
-            <span class="tabular-nums text-warning">-{{ formatPrice(withdrawalFeeAmount) }}</span>
-          </div>
-          <div class="mt-2 flex items-center justify-between gap-3 border-t border-line-1 pt-2">
-            <span class="font-semibold text-ink-1">实际到账</span>
-            <span class="font-semibold tabular-nums text-price">{{ formatPrice(withdrawalNetAmount) }}</span>
-          </div>
-        </div>
-
-        <div>
-          <label class="label" for="withdraw-channel">收款渠道</label>
-          <select id="withdraw-channel" v-model="withdrawForm.channel" class="input">
-            <option v-for="channel in channelOptions" :key="channel.value" :value="channel.value" :disabled="!channel.enabled">
-              {{ channel.label }}
-            </option>
-          </select>
-          <div v-if="currentChannelDisabled" class="message-error mt-2">该收款渠道暂未开放，请选择其他渠道</div>
-        </div>
-
-        <div>
-          <label class="label" for="withdraw-account-name">收款人姓名</label>
-          <input
-            id="withdraw-account-name"
-            v-model="withdrawForm.account_name"
-            type="text"
-            class="input"
-            :class="{ 'input-error': formErrors.account_name }"
-            placeholder="请填写实名收款人"
-          />
-          <p v-if="formErrors.account_name" class="mt-2 text-xs text-danger">{{ formErrors.account_name }}</p>
-        </div>
-
-        <div>
-          <label class="label" for="withdraw-account-no">收款账号</label>
-          <input
-            id="withdraw-account-no"
-            v-model="withdrawForm.account_no"
-            type="text"
-            class="input"
-            :class="{ 'input-error': formErrors.account_no }"
-            placeholder="支付宝 / 微信账号"
-          />
-          <p v-if="formErrors.account_no" class="mt-2 text-xs text-danger">{{ formErrors.account_no }}</p>
-        </div>
-
-        <!-- 收款二维码：仅支付宝 / 微信渠道显示（切换渠道保留已传图，仅按渠道显隐） -->
-        <div v-if="showQrcodeUpload" class="lg:col-span-2">
-          <label class="label" for="withdraw-qrcode">收款二维码（可选）</label>
-          <div v-if="qrcode" class="flex flex-wrap items-center gap-4">
-            <img
-              :src="qrcode.url"
-              alt="收款二维码"
-              class="h-24 w-24 rounded-tile border border-line-1 bg-surface-2 object-cover"
-            />
-            <button type="button" class="btn-secondary min-h-[44px] !px-4 !py-2" :disabled="qrcodeUploading" @click="removeQrcode">
-              删除二维码
-            </button>
-          </div>
-          <input
-            v-else
-            id="withdraw-qrcode"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            class="input min-h-[44px]"
-            :disabled="qrcodeUploading"
-            @change="handleQrcodeChange"
-          />
-          <p class="mt-1.5 text-xs text-ink-3">支持 PNG、JPEG、WebP，不超过 10MB；上传后管理员打款时可直接扫码。</p>
-          <p v-if="qrcodeUploading" class="mt-2 text-sm text-primary">二维码上传中…</p>
-          <p v-if="qrcodeError" class="mt-2 text-xs text-danger">{{ qrcodeError }}</p>
-        </div>
-
-        <div class="lg:col-span-2">
-          <button class="btn-primary w-full py-3 sm:w-auto sm:!px-10" :disabled="submittingWithdrawal || walletStore.submitting || withdrawQuotaNotice.blocked || afterSaleWithdrawBlocked">
-            {{ submittingWithdrawal ? '提交中...' : '提交申请' }}
-          </button>
-          <p class="helper-text">
-            <template v-if="walletStore.quota && !withdrawQuotaNotice.blocked">当前有 1 次提现机会，{{ describeRefreshRule(walletStore.quota) }}；</template>提交后申请金额将进入冻结状态，管理员审核通过后按实际到账金额打款。
-          </p>
-        </div>
-      </form>
-    </section>
-
-    <section class="surface-card p-4 sm:p-6 lg:p-8">
-      <div class="flex items-center justify-between gap-4">
-        <h2 class="text-2xl font-semibold text-ink-1">资金流水</h2>
-        <button class="btn-ghost !px-4 !py-2 text-sm" :disabled="walletStore.transactionsLoading" @click="refreshAll">
-          刷新
-        </button>
-      </div>
-
-      <div v-if="walletStore.transactionsLoading" class="mt-6 space-y-3" aria-busy="true">
-        <div v-for="n in 4" :key="`tx-skeleton-${n}`" class="info-tile flex items-center justify-between gap-4">
-          <div class="skeleton-line h-4 w-32"></div>
-          <div class="skeleton-line h-4 w-24"></div>
-        </div>
-      </div>
-
-      <div v-else-if="!transactions.length" class="empty-state mt-6">
-        <div class="empty-state__icon" aria-hidden="true">🧾</div>
-        <h3 class="empty-state__title">暂无流水记录</h3>
-        <p class="empty-state__copy">接单收入、提现和调账都会记录在这里。</p>
-      </div>
-
-      <div v-else class="mt-6 space-y-3">
-        <article
-          v-for="item in transactions"
-          :key="item.id"
-          class="info-tile flex flex-col gap-2.5 !p-4 transition-colors duration-base hover:bg-surface-3 sm:flex-row sm:items-center sm:justify-between sm:gap-x-6"
-        >
-          <div class="flex min-w-0 items-center gap-3">
-            <span class="tag flex-none">{{ getTransactionTypeLabel(item.type) }}</span>
-            <p class="truncate text-sm text-ink-2">{{ item.remark || '—' }}</p>
-          </div>
-
-          <!-- 手机：时间靠左、金额+变动后余额靠右一行；桌面：三段横排 -->
-          <div class="flex items-end justify-between gap-3 sm:items-center sm:justify-end sm:gap-x-6">
-            <p class="text-xs text-ink-3">{{ formatDateTime(item.created_at) }}</p>
-            <div class="text-right">
-              <p class="text-lg font-semibold" :class="transactionAmountClass(item)">
-                {{ transactionAmountText(item) }}
-              </p>
-              <p class="mt-0.5 text-xs text-ink-3">变动后 {{ formatPrice(item.balance_after) }}</p>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <div v-if="transactionsPagination.pages > 1" class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <p class="text-sm text-ink-2">
-          {{ transactionsPagination.page }} / {{ transactionsPagination.pages }} · {{ formatCount(transactionsPagination.total) }} 条
-        </p>
-        <div class="flex items-center gap-2">
-          <button class="btn-secondary !px-4 !py-2" :disabled="transactionsPagination.page <= 1" @click="handleTransactionsPage(transactionsPagination.page - 1)">上一页</button>
-          <button class="btn-secondary !px-4 !py-2" :disabled="transactionsPagination.page >= transactionsPagination.pages" @click="handleTransactionsPage(transactionsPagination.page + 1)">下一页</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="surface-card p-4 sm:p-6 lg:p-8">
-      <h2 class="text-2xl font-semibold text-ink-1">我的提现记录</h2>
-
-      <div v-if="walletStore.myWithdrawalsLoading" class="mt-6 space-y-3" aria-busy="true">
-        <div v-for="n in 3" :key="`wd-skeleton-${n}`" class="info-tile flex items-center justify-between gap-4">
-          <div class="skeleton-line h-4 w-40"></div>
-          <div class="skeleton-line h-6 w-20"></div>
-        </div>
-      </div>
-
-      <div v-else-if="!myWithdrawals.length" class="empty-state mt-6">
-        <div class="empty-state__icon" aria-hidden="true">💸</div>
-        <h3 class="empty-state__title">暂无提现记录</h3>
-        <p class="empty-state__copy">提交提现申请后，审核进度会显示在这里。</p>
-      </div>
-
-      <div v-else class="mt-6 space-y-3">
-        <article
-          v-for="item in myWithdrawals"
-          :key="item.id"
-          class="info-tile !p-5 transition-colors duration-base hover:bg-surface-3"
-        >
-          <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="space-y-2">
-              <p class="text-xl font-semibold tabular-nums text-price">{{ formatPrice(item.amount) }}</p>
-              <p v-if="Number(item.fee_amount) > 0" class="text-xs tabular-nums text-ink-2">
-                手续费 {{ formatPrice(item.fee_amount) }}（{{ Number(item.fee_rate) }}%）· 实际到账 {{ formatPrice(item.net_amount) }}
-              </p>
-              <p class="text-sm text-ink-2">
-                {{ getChannelLabel(item.channel) }} · {{ item.account_name || '-' }} · {{ item.account_no || '-' }}
-              </p>
-              <p class="text-xs text-ink-3">申请于 {{ formatDateTime(item.created_at) }}</p>
-            </div>
-
-            <div class="flex flex-col items-end gap-2">
-              <span :class="['tag', getWithdrawalStatusTagClass(item.status)]">
-                {{ getWithdrawalStatusLabel(item.status) }}
-              </span>
-              <p v-if="item.paid_at" class="text-xs text-ink-3">打款于 {{ formatDateTime(item.paid_at) }}</p>
-            </div>
-          </div>
-
-          <div
-            v-if="item.status === 'REJECTED' && item.reject_reason"
-            class="message-error mt-4"
-          >
-            驳回原因：{{ item.reject_reason }}
-          </div>
-
-          <div
-            v-if="item.payment_reference && ['APPROVED', 'PAID'].includes(item.status)"
-            class="message-info mt-4"
-          >
-            打款流水号：{{ item.payment_reference }}
-          </div>
-        </article>
-      </div>
-
-      <div v-if="myWithdrawalsPagination.pages > 1" class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <p class="text-sm text-ink-2">
-          {{ myWithdrawalsPagination.page }} / {{ myWithdrawalsPagination.pages }} · {{ formatCount(myWithdrawalsPagination.total) }} 条
-        </p>
-        <div class="flex items-center gap-2">
-          <button class="btn-secondary !px-4 !py-2" :disabled="myWithdrawalsPagination.page <= 1" @click="handleWithdrawalsPage(myWithdrawalsPagination.page - 1)">上一页</button>
-          <button class="btn-secondary !px-4 !py-2" :disabled="myWithdrawalsPagination.page >= myWithdrawalsPagination.pages" @click="handleWithdrawalsPage(myWithdrawalsPagination.page + 1)">下一页</button>
-        </div>
-      </div>
-    </section>
-    </div>
 
     <!-- 充值弹窗：点「充值」按钮后在这里填写金额与支付方式 -->
     <teleport to="body">
@@ -1103,6 +1033,150 @@ onUnmounted(() => {
                 {{ submittingRecharge ? '提交中...' : '立即充值' }}
               </button>
               <p class="helper-text">提交后跳转到支付页面完成付款，到账后金额自动计入余额。</p>
+            </div>
+          </form>
+        </div>
+      </div>
+    </teleport>
+
+    <!-- 提现表单收进弹层，钱包首页只保留余额和申请入口。 -->
+    <teleport to="body">
+      <div
+        v-if="showWithdrawalModal"
+        class="modal-scrim modal-scrim--sheet"
+        @click.self="closeWithdrawal"
+        @keydown.esc.prevent="closeWithdrawal"
+      >
+        <div class="modal-card modal-sheet !max-w-[560px]" role="dialog" aria-modal="true" aria-labelledby="withdrawal-modal-title" tabindex="-1">
+          <div class="flex items-center justify-between gap-3">
+            <h3 id="withdrawal-modal-title" class="text-lg font-semibold text-ink-1">申请提现</h3>
+            <button type="button" class="btn-ghost !min-h-[44px] !px-3" :disabled="withdrawalModalBusy" @click="closeWithdrawal">关闭</button>
+          </div>
+
+          <p class="mt-1 text-sm text-ink-3">
+            可用余额 {{ formatPrice(walletInfo.available_balance) }}。提交后申请金额会暂时冻结，审核通过后安排打款。
+          </p>
+
+          <div v-if="withdrawMessage.type === 'error' && withdrawMessage.text" class="message-error mt-4">
+            {{ withdrawMessage.text }}
+          </div>
+          <div v-if="withdrawQuotaNotice.text" class="message-info mt-4">{{ withdrawQuotaNotice.text }}</div>
+
+          <div v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">
+            售后处理中，暂不能提现，请等待售后结案
+            <button
+              v-if="pendingAfterSale"
+              type="button"
+              class="btn-ghost ml-2 !px-3 !py-1 !text-xs"
+              @click="openAfterSaleOrders"
+            >查看售后订单</button>
+          </div>
+
+          <form class="mt-4 grid gap-4 sm:grid-cols-2" @submit.prevent="submitWithdrawal">
+            <div>
+              <label class="label" for="withdraw-amount">提现金额（元）</label>
+              <input
+                id="withdraw-amount"
+                ref="withdrawAmountInput"
+                v-model="withdrawForm.amount"
+                type="number"
+                min="1"
+                step="1"
+                class="input min-h-[44px]"
+                :class="{ 'input-error': formErrors.amount }"
+                placeholder="最低 1 元，需为整数"
+                @input="formErrors.amount = ''"
+              />
+              <p v-if="formErrors.amount" class="mt-2 text-xs text-danger">{{ formErrors.amount }}</p>
+            </div>
+
+            <div
+              v-if="withdrawalFeeRate > 0 && withdrawalAmountValue > 0"
+              class="rounded-tile border border-line-1 bg-surface-2 p-3 text-sm sm:col-span-2"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-ink-2">提现金额</span>
+                <span class="tabular-nums text-ink-1">{{ formatPrice(withdrawalAmountValue) }}</span>
+              </div>
+              <div class="mt-2 flex items-center justify-between gap-3">
+                <span class="text-ink-2">手续费（{{ withdrawalFeeRate }}%）</span>
+                <span class="tabular-nums text-warning">-{{ formatPrice(withdrawalFeeAmount) }}</span>
+              </div>
+              <div class="mt-2 flex items-center justify-between gap-3 border-t border-line-1 pt-2">
+                <span class="font-semibold text-ink-1">实际到账</span>
+                <span class="font-semibold tabular-nums text-price">{{ formatPrice(withdrawalNetAmount) }}</span>
+              </div>
+            </div>
+
+            <div>
+              <label class="label" for="withdraw-channel">收款渠道</label>
+              <select id="withdraw-channel" v-model="withdrawForm.channel" class="input min-h-[44px]">
+                <option v-for="channel in channelOptions" :key="channel.value" :value="channel.value" :disabled="!channel.enabled">
+                  {{ channel.label }}
+                </option>
+              </select>
+              <div v-if="currentChannelDisabled" class="message-error mt-2">该收款渠道暂未开放，请选择其他渠道</div>
+            </div>
+
+            <div>
+              <label class="label" for="withdraw-account-name">收款人姓名</label>
+              <input
+                id="withdraw-account-name"
+                v-model="withdrawForm.account_name"
+                type="text"
+                class="input min-h-[44px]"
+                :class="{ 'input-error': formErrors.account_name }"
+                placeholder="请填写实名收款人"
+                @input="formErrors.account_name = ''"
+              />
+              <p v-if="formErrors.account_name" class="mt-2 text-xs text-danger">{{ formErrors.account_name }}</p>
+            </div>
+
+            <div class="sm:col-span-2">
+              <label class="label" for="withdraw-account-no">收款账号</label>
+              <input
+                id="withdraw-account-no"
+                v-model="withdrawForm.account_no"
+                type="text"
+                class="input min-h-[44px]"
+                :class="{ 'input-error': formErrors.account_no }"
+                placeholder="支付宝 / 微信账号"
+                @input="formErrors.account_no = ''"
+              />
+              <p v-if="formErrors.account_no" class="mt-2 text-xs text-danger">{{ formErrors.account_no }}</p>
+            </div>
+
+            <div v-if="showQrcodeUpload" class="sm:col-span-2">
+              <label class="label" for="withdraw-qrcode">收款二维码（可选）</label>
+              <div v-if="qrcode" class="flex flex-wrap items-center gap-4">
+                <img :src="qrcode.url" alt="收款二维码" class="h-24 w-24 rounded-tile border border-line-1 bg-surface-2 object-cover" />
+                <button type="button" class="btn-secondary min-h-[44px] !px-4 !py-2" :disabled="qrcodeUploading" @click="removeQrcode">删除二维码</button>
+              </div>
+              <input
+                v-else
+                id="withdraw-qrcode"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="input min-h-[44px]"
+                :disabled="qrcodeUploading"
+                @change="handleQrcodeChange"
+              />
+              <p class="mt-1.5 text-xs text-ink-3">支持 PNG、JPEG、WebP，不超过 10MB；上传后管理员打款时可直接扫码。</p>
+              <p v-if="qrcodeUploading" class="mt-2 text-sm text-primary">二维码上传中…</p>
+              <p v-if="qrcodeError" class="mt-2 text-xs text-danger">{{ qrcodeError }}</p>
+            </div>
+
+            <div class="sm:col-span-2">
+              <button
+                class="btn-primary w-full py-3"
+                :disabled="withdrawalModalBusy || withdrawQuotaNotice.blocked || afterSaleWithdrawBlocked || currentChannelDisabled"
+              >
+                {{ submittingWithdrawal ? '提交中...' : '提交申请' }}
+              </button>
+              <p class="helper-text">
+                <template v-if="walletStore.quota && !withdrawQuotaNotice.blocked">当前有 1 次提现机会，{{ describeRefreshRule(walletStore.quota) }}；</template>
+                审核通过后会按实际到账金额打款。
+              </p>
             </div>
           </form>
         </div>

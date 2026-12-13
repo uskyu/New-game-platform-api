@@ -674,10 +674,13 @@ watch(
 onMounted(async () => {
   // 无发单权限：不请求游戏目录/模板/服务费，也不处理 recycle 预填，直接展示阻止卡片
   if (!hasPublishPermission.value) return
-  await Promise.all([gamesStore.ensureCatalog(), templatesStore.fetchTemplates()])
+  const [, , feeResult] = await Promise.all([
+    gamesStore.ensureCatalog(),
+    templatesStore.fetchTemplates(),
+    serviceFeeStore.fetchSettings(true),
+  ])
   // 全局服务费设置任何发布者都要读：总开关关闭时本单按全局费率烙盘
   // （表单给一句说明），开启时才渲染逐单「本单服务费」区块。
-  const feeResult = await serviceFeeStore.fetchSettings(true)
   if (feeResult.success) {
     globalServiceFeeRate.value = Number(feeResult.data?.service_fee_rate ?? 0)
     individualServiceFeeEnabled.value = Boolean(feeResult.data?.individual_service_fee_enabled)

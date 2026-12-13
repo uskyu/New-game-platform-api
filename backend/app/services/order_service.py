@@ -1123,8 +1123,8 @@ class OrderService:
             count_query = count_query.where(Order.boss_contact.ilike(pattern))
 
         # 综合搜索：空格分词后逐词 AND 匹配（订单号支持精确命中，含 "#36" 形式）。
-        # 相关度排序：精确订单号 > 标题命中词数 > 其余字段（游戏/简介/需求内容），
-        # 同分按发布时间倒序。每个词命中任一字段即视为命中该词。
+        # 我的派单和管理员搜索还把老板 ID 纳入每个词的 OR 候选；公开大厅只搜
+        # 订单内容，不能借 q 探测其他人的联系 ID。相关度按订单号、标题命中数排序。
         rank_clauses = None
         if q:
             tokens = q.strip().split()
@@ -1143,6 +1143,8 @@ class OrderService:
                     Order.description_ai.ilike(pattern),
                     Order.game_name.ilike(pattern),
                 ]
+                if mine_published or (user is not None and user.role == UserRole.ADMIN):
+                    cond.append(Order.boss_contact.ilike(pattern))
                 if tid.isdigit():
                     cond.append(Order.id == int(tid))
                 conditions.append(or_(*cond))
@@ -2507,6 +2509,9 @@ class OrderService:
                     Order.service_type.ilike(pattern),
                     Order.server.ilike(pattern),
                     cast(Order.ai_tags, Text).ilike(pattern),
+                    # list_my_claims 已先限定 OrderClaim.booster_id 为当前用户，
+                    # 因此可以在统一搜索中安全匹配自己接过的单的老板 ID。
+                    Order.boss_contact.ilike(pattern),
                 ]
                 if normalized.isdigit():
                     number = int(normalized)

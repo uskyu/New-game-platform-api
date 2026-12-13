@@ -218,6 +218,59 @@
 }
 
 @layer components {
+  .message-center-page {
+    @apply space-y-4 sm:space-y-6;
+  }
+
+  .message-center-toolbar-scroll {
+    @apply max-w-full overflow-x-auto;
+    scrollbar-width: none;
+  }
+
+  .message-center-toolbar-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .message-center-toolbar-row {
+    @apply flex w-max min-w-full items-center gap-2;
+  }
+
+  .message-center-toolbar .message-center-tabs {
+    @apply flex-nowrap;
+  }
+
+  .message-center-toolbar .message-center-tab,
+  .message-center-toolbar .message-center-action {
+    flex-shrink: 0;
+    min-height: 36px;
+    white-space: nowrap;
+  }
+
+  .message-notification-card {
+    min-height: 68px;
+  }
+
+  .message-notification-skeleton {
+    @apply flex min-h-[68px] items-center gap-3 rounded-tile border p-4 sm:gap-4 sm:p-5;
+    background: var(--surface);
+    border-color: var(--line-1);
+  }
+
+  @media (min-width: 768px) {
+    .message-center-toolbar-row {
+      width: 100%;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .message-center-toolbar .message-center-tab,
+    .message-center-toolbar .message-center-action {
+      min-height: 44px;
+    }
+  }
+
   /* ──────────────────────────────
      布局壳
   ────────────────────────────── */
@@ -1383,19 +1436,23 @@
     .od-step { flex-basis: 96px; min-width: 96px; max-width: 96px; }
   }
 
-  /* 钱包页：minmax(0, 1fr) 防止文件上传控件在手机端撑宽页面 */
-  .wallet-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .wallet-grid > section { min-width: 0; }
-  @media (min-width: 1280px) {
-    .wallet-grid {
-      grid-template-columns: 0.92fr 1.08fr;
-      grid-template-areas:
-        "withdraw records"
-        "tx tx";
-    }
-    .wallet-grid > section:nth-child(1) { grid-area: withdraw; }
-    .wallet-grid > section:nth-child(2) { grid-area: tx; }
-    .wallet-grid > section:nth-child(3) { grid-area: records; }
+  .wallet-history-progress {
+    height: 4px;
+    overflow: hidden;
+    border-radius: 9999px;
+    background: var(--surface-3);
+  }
+  .wallet-history-progress > span {
+    display: block;
+    width: 32%;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--primary);
+    animation: wallet-history-progress 1.2s ease-in-out infinite;
+  }
+  @keyframes wallet-history-progress {
+    from { transform: translateX(-110%); }
+    to { transform: translateX(330%); }
   }
 
 
@@ -1591,12 +1648,13 @@
   }
 
   .chat-conversation-list {
-    @apply space-y-3;
+    @apply space-y-1.5;
   }
 
   .chat-conversation-card {
-    @apply relative w-full rounded-tile p-4 text-left transition-all duration-base ease-smooth;
+    @apply relative w-full rounded-tile px-3 py-1.5 transition-all duration-base ease-smooth sm:py-2;
     background: var(--surface-2);
+    min-height: 56px;
   }
 
   .chat-conversation-card:hover {
@@ -1608,8 +1666,21 @@
     background: var(--primary-soft);
   }
 
+  .chat-conversation-main {
+    @apply flex min-h-[44px] w-full min-w-0 items-center gap-2.5 pr-10 text-left;
+  }
+
+  .chat-conversation-pin-control {
+    @apply absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-ink-3 transition hover:bg-surface-3 hover:text-warning focus-visible:text-warning;
+  }
+
+  .chat-conversation-pin-control:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+  }
+
   .chat-avatar {
-    @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-tile text-sm font-semibold text-ink-1;
+    @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-tile text-xs font-semibold text-ink-1;
     background: var(--surface-3);
   }
 

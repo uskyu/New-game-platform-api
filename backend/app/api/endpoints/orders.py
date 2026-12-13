@@ -231,9 +231,18 @@ async def _apply_accept_window(
     # 缓存复用），详情等其它路径回退 deposit_service 原实现，二者同口径。
     order_service = get_order_service(db)
     deposit_enabled, wait_seconds = await order_service.accept_window_wait(viewer)
-    # 查看者当前保证金余额：整页只查一次，供「最低保证金要求」判定复用，
-    # 绝不逐单查钱包（大厅一页 100 张卡就是 100 次往返）。
-    viewer_deposit = await order_service.booster_deposit_balance(viewer.id)
+    # 只有本页出现正数门槛订单时才查余额：普通订单列表不需要这次钱包往返。
+    # 同一页内仍只查一次，供所有门槛卡复用。
+    has_deposit_requirement = any(
+        getattr(order, "min_deposit_required", None) is not None
+        and Decimal(str(order.min_deposit_required)) > 0
+        for order in orders
+    )
+    viewer_deposit = (
+        await order_service.booster_deposit_balance(viewer.id)
+        if has_deposit_requirement
+        else Decimal("0")
+    )
     now = datetime.now(timezone.utc)
     orders_by_id = {order.id: order for order in orders}
     for response in responses:
@@ -648,7 +657,12 @@ async def list_orders(
     ] = None,
     q: Annotated[
         str | None,
-        Query(max_length=100, description="综合搜索：订单号精确命中优先，其次标题/游戏/需求内容"),
+        Query(
+            max_length=100,
+            description=(
+                "综合搜索订单号/标题/游戏/需求；本人派单与管理员搜索也可匹配老板ID"
+            ),
+        ),
     ] = None,
     slim: Annotated[
         bool,
@@ -667,7 +681,9 @@ async def list_orders(
     - **game_name**: Filter by game name (partial match)
     - **status**: Filter by order status
     - **mine_published**: Only orders published by the current user
-    - **boss_contact**: Filter by boss contact ID (partial match)
+    - **boss_contact**: Legacy separate filter by boss contact ID (partial match)
+    - **q**: Also matches boss contact for the publisher's own orders and admins;
+      public hall q only searches order content.
 
     Pagination:
     - **page**: Page number (default: 1)
@@ -1164,7 +1180,10 @@ async def list_my_claims(
     ] = 20,
     q: Annotated[
         str | None,
-        Query(max_length=100, description="搜索订单号、接单记录号、标题、游戏或需求内容"),
+        Query(
+            max_length=100,
+            description="搜索订单号、接单记录号、标题、游戏、需求内容或自己的订单老板ID",
+        ),
     ] = None,
     boss_contact: Annotated[
         str | None,
