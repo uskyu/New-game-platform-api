@@ -1489,13 +1489,18 @@ async def accept_order(
     # 验证闸门放在 accept_order 之前：避免校验失败时先改动任何订单/名额数据。
     setting = await get_or_create_site_setting(db)
     # 指定派单（指定人接手）免验证：这一单只有被指定人能接，脚本抢不走别人的
-    # 指定单，再加人机验证只是给正常打手添堵。用主键读一次订单做判断；
-    # accept_order 内部仍会加行锁复核状态，这里只用于跳过验证。
-    order_preview = await db.get(Order, order_id)
-    designated_only = (
-        order_preview is not None
-        and order_preview.designated_booster_id is not None
-    )
+    # 指定单，再加人机验证只是给正常打手添堵。
+    #
+    # 这里**只取列、不取 ORM 实例**：若用 db.get(Order, ...)，订单对象会进入
+    # session 的 identity map；随后 accept_order 里 with_for_update() 拿到的是
+    # 同一个缓存实例，属性仍是锁前的旧值（claimed_count=0），并发接单会全部
+    # 判定「还有名额」而同时成功。只查 designated_booster_id 就能避开这个坑。
+    designated_booster_id = (
+        await db.execute(
+            select(Order.designated_booster_id).where(Order.id == order_id)
+        )
+    ).scalar_one_or_none()
+    designated_only = designated_booster_id is not None
     accept_mode = human_verify_service.effective_accept_captcha_mode(setting)
     captcha_issued_at = None
     captcha_elapsed_ms = None
