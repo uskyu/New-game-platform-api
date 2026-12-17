@@ -975,7 +975,7 @@ async function handleConfirmClaim() {
   successMessage.value = ''
 
   // 第三方人机验证：点确认时才弹厂商弹层，拿到一次性票据后随请求提交。
-  // 票据由服务端 siteverify 核验，前端不接触 app_secret。
+  // 票据由服务端交给厂商核验，前端只持有一次性票据，不接触任何密钥。
   let humanTicket = null
   if (claimHumanVerifyRequired.value) {
     claimHumanVerifyLoading.value = true

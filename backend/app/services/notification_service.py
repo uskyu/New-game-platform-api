@@ -7,6 +7,7 @@ Also manages user preference records.
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.notification import Notification, NotificationType, UserPreference
@@ -132,16 +133,35 @@ class NotificationService:
     # ------------------------------------------------------------------
 
     async def get_preferences(self, user_id: int) -> UserPreference:
-        """Get or create user preferences (lazy init)."""
+        """Get or create user preferences (lazy init).
+
+        并发安全：两个请求可能同时发现「没有偏好行」并各自插入，唯一键
+        ``ix_user_preferences_user_id`` 会让后插入者报 1062，被全局处理器
+        包成 503（接单并发场景曾因此误伤）。这里用 savepoint 包住插入：
+        冲突时只回滚这一小段，再回读已插入的行，不影响外层事务的其它写入。
+        """
         result = await self.db.execute(
             select(UserPreference).where(UserPreference.user_id == user_id)
         )
         pref = result.scalar_one_or_none()
         if pref is None:
-            pref = UserPreference(user_id=user_id)
-            self.db.add(pref)
-            await self.db.flush()
-            await self.db.refresh(pref)
+            try:
+                async with self.db.begin_nested():
+                    pref = UserPreference(user_id=user_id)
+                    self.db.add(pref)
+                    await self.db.flush()
+            except IntegrityError:
+                # 另一个并发请求刚刚插入了同一 user_id，回读它的行。
+                # 必须用锁定读（当前读）：MySQL REPEATABLE READ 下普通 SELECT
+                # 仍看本事务旧快照，读不到对方刚提交的行。
+                result = await self.db.execute(
+                    select(UserPreference)
+                    .where(UserPreference.user_id == user_id)
+                    .with_for_update()
+                )
+                pref = result.scalar_one()
+            else:
+                await self.db.refresh(pref)
         return pref
 
     async def update_preferences(

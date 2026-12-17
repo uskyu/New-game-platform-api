@@ -576,8 +576,9 @@ describe('claim wait-gate contracts', () => {
     // 入口按钮：等待期禁用（acceptWaitSeconds > 0），标签带剩余秒数；
     // pending / 详情加载中 / 被拉黑也不能提前可点（2026-11-11）
     expect(detailSource).toMatch(/:disabled="actionLoading \|\| claimPreflightLoading \|\| hasClaimed \|\| acceptWaitSeconds > 0 \|\| acceptWindowPending \|\| detailLoading \|\| acceptBlocked"/)
-    // 确认按钮：同样在等待期禁用并显示倒计时标签
-    expect(detailSource).toMatch(/class="btn-primary flex-1" :disabled="actionLoading \|\| acceptWaitSeconds > 0 \|\| !claimCaptchaReady"/)
+    // 确认按钮：同样在等待期禁用并显示倒计时标签；第三方人机验证进行中
+    // （claimHumanVerifyLoading）也不能重复触发（2026-12-17 三档验证）
+    expect(detailSource).toMatch(/class="btn-primary flex-1" :disabled="actionLoading \|\| claimHumanVerifyLoading \|\| acceptWaitSeconds > 0 \|\| !claimCaptchaReady"/)
     expect(detailSource).toContain('{{ claimConfirmLabel }}')
     expect(detailSource).toMatch(/const claimConfirmLabel = computed\(/)
     // 本地补时与服务端等待取较大值：任一未归零都保持禁用（归零自动恢复）
@@ -617,8 +618,8 @@ describe('claim wait-gate contracts', () => {
   })
 
   it('keeps the 5f04d87 in-flight lock and 403/404 status routing intact', () => {
-    // acceptOrder 在飞锁：重复确认直接返回
-    expect(detailSource).toMatch(/async function handleConfirmClaim\(\) \{\s*if \(actionLoading\.value\) return/)
+    // acceptOrder 在飞锁：重复确认直接返回（人机验证进行中也算在飞）
+    expect(detailSource).toMatch(/async function handleConfirmClaim\(\) \{\s*if \(actionLoading\.value \|\| claimHumanVerifyLoading\.value\) return/)
     // 预检期间只有 403/404 才说"被抢走或已下架"
     expect(detailSource).toMatch(/if \(fresh\.status === 403 \|\| fresh\.status === 404\)/)
     expect(detailSource).toMatch(/该单刚刚被其他打手接走或已下架/)
