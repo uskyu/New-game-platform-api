@@ -68,7 +68,7 @@ from app.schemas.order import (
     MyOrderClaimListResponse,
 )
 from app.schemas.user import MessageResponse
-from app.services import captcha_service
+from app.services import captcha_service, human_verify_service
 from app.services.ai_service import LLMService, get_llm_service
 from app.services.blacklist_service import (
     ACCEPT_BLOCKED_DETAIL,
@@ -123,6 +123,40 @@ def _accept_captcha_invalid() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail={"code": "captcha_invalid", "message": "验证码错误或已过期"},
+    )
+
+
+def _human_verify_required() -> HTTPException:
+    """第三方人机验证档：缺少票据。"""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": "human_verify_required",
+            "message": "本单接单需要人机验证，请完成验证后重试",
+        },
+    )
+
+
+def _human_verify_invalid() -> HTTPException:
+    """票据核验未通过（过期/已用/伪造）。"""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": "human_verify_invalid",
+            "message": "人机验证未通过，请重新验证",
+        },
+    )
+
+
+def _human_verify_unavailable() -> HTTPException:
+    """厂商接口不可用：熔断已打开，前端应改走本站图形码重试。"""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": "human_verify_unavailable",
+            "message": "验证服务暂不可用，已切换为图形验证码，请重试",
+            "fallback": human_verify_service.MODE_SELF_HOSTED,
+        },
     )
 
 
@@ -864,10 +898,21 @@ async def get_accept_captcha(
     再加 IP 桶会误伤同网吧/NAT 的正常打手（2026-10-23 事故的诱因）。
     """
     setting = await get_or_create_site_setting(db)
-    if not setting.accept_captcha_enabled:
+    # 三档开关：只有「本站图形码」档才签发图片；第三方档 / 无验证档直接拒绝。
+    # 熔断降级时 effective mode 会临时变回 SELF_HOSTED，此处自动跟随，
+    # 让厂商故障期间仍能拿到图形码完成接单。
+    accept_mode = human_verify_service.effective_accept_captcha_mode(setting)
+    if accept_mode != human_verify_service.MODE_SELF_HOSTED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="接单验证码已关闭",
+            detail={
+                "code": "captcha_not_required",
+                "message": (
+                    "本单接单需要第三方人机验证"
+                    if accept_mode == human_verify_service.MODE_THIRD_PARTY
+                    else "接单验证码已关闭"
+                ),
+            },
         )
 
     # 新版客户端显式传 order_id。旧页面升级过渡时仅接受同源订单详情 Referer
@@ -1258,10 +1303,21 @@ async def get_order(
 
     response = _serialize_order(order, current_user)
     response = await _enrich_order_response(db, response, order, current_user)
-    # 接单验证码开关由服务端回填，详情页据此决定点「接手」是否先弹验证码。
-    # 只在详情接口查询设置，列表接口保持默认 False（避免每页多一次单行查询）。
+    # 接单验证方式由服务端回填，详情页据此决定点「接手」后的验证流程：
+    #   SELF_HOSTED → 弹本站图形码；THIRD_PARTY → 弹第三方人机验证。
+    # 指定派单（designated_booster_id 非空）对当前查看者一律免验证，直接返回
+    # NONE；否则被指定的打手接自己的单还要过验证，纯属添堵。
+    # 只在详情接口查询设置，列表接口保持默认 NONE（避免每页多一次单行查询）。
     setting = await get_or_create_site_setting(db)
-    response.accept_captcha_required = bool(setting.accept_captcha_enabled)
+    if order.designated_booster_id is not None:
+        response.accept_captcha_mode = human_verify_service.MODE_NONE
+        response.accept_captcha_required = False
+        response.accept_human_verify_required = False
+    else:
+        mode = human_verify_service.effective_accept_captcha_mode(setting)
+        response.accept_captcha_mode = mode
+        response.accept_captcha_required = mode == human_verify_service.MODE_SELF_HOSTED
+        response.accept_human_verify_required = mode == human_verify_service.MODE_THIRD_PARTY
     return response
 
 
@@ -1430,11 +1486,35 @@ async def accept_order(
     )
     order_service = get_order_service(db)
 
-    # 验证码闸门放在 accept_order 之前：避免校验失败时先改动任何订单/名额数据。
+    # 验证闸门放在 accept_order 之前：避免校验失败时先改动任何订单/名额数据。
     setting = await get_or_create_site_setting(db)
+    # 指定派单（指定人接手）免验证：这一单只有被指定人能接，脚本抢不走别人的
+    # 指定单，再加人机验证只是给正常打手添堵。用主键读一次订单做判断；
+    # accept_order 内部仍会加行锁复核状态，这里只用于跳过验证。
+    order_preview = await db.get(Order, order_id)
+    designated_only = (
+        order_preview is not None
+        and order_preview.designated_booster_id is not None
+    )
+    accept_mode = human_verify_service.effective_accept_captcha_mode(setting)
     captcha_issued_at = None
     captcha_elapsed_ms = None
-    if setting.accept_captcha_enabled:
+
+    if not designated_only and accept_mode == human_verify_service.MODE_THIRD_PARTY:
+        # 第三方人机验证：票据由前端 hv.js 回调拿到，服务端调厂商核验。
+        ticket = (payload.human_ticket or "").strip() if payload is not None else ""
+        if not ticket:
+            raise _human_verify_required()
+        hv_result = await human_verify_service.verify_human_ticket(
+            ticket, remote_ip=client_ip_from_request(request)
+        )
+        if hv_result.unavailable:
+            # 厂商超时/5xx/未配置：熔断已打开，本次提示前端改走图形码重试；
+            # 下一次请求 effective mode 会自动降级为 SELF_HOSTED。
+            raise _human_verify_unavailable()
+        if not hv_result.success:
+            raise _human_verify_invalid()
+    elif not designated_only and accept_mode == human_verify_service.MODE_SELF_HOSTED:
         if payload is None or not payload.captcha_id or not payload.captcha_code:
             raise _accept_captcha_invalid()
         # 在 verify 消费前记录签发时间，交给 accept_order 复核。即使别的入口

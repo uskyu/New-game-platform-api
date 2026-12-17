@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from app.api.deps import DatabaseSession
+from app.core.config import settings
 from app.models.booster_tag import BoosterTag
 from app.models.site_setting import SiteSetting
 from app.schemas.booster_tag import BoosterTagListResponse, BoosterTagPublicItem
@@ -16,9 +17,14 @@ __all__ = ["router", "get_or_create_site_setting"]
 
 
 @router.get("/settings", response_model=SiteSettingResponse, summary="获取站点设置")
-async def get_site_settings(db: DatabaseSession) -> SiteSetting:
+async def get_site_settings(db: DatabaseSession) -> SiteSettingResponse:
     """Return public branding settings, creating the default row on first access."""
-    return await get_or_create_site_setting(db)
+    setting = await get_or_create_site_setting(db)
+    # human_verify_configured 不是数据库列，按当前服务器 env 回填：
+    # 后台据此提示「第三方档需要服务器配置密钥」，前台无需关心。
+    response = SiteSettingResponse.model_validate(setting)
+    response.human_verify_configured = settings.human_verify_configured
+    return response
 
 
 @router.get(

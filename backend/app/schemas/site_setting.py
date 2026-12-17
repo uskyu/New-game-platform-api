@@ -64,7 +64,13 @@ class SiteSettingUpdate(BaseModel):
     )
     accept_captcha_enabled: bool | None = Field(
         default=None,
-        description="打手接单时是否要求图形验证码",
+        description="打手接单时是否要求图形验证码（旧字段，保留兼容；写入 mode 时同步）",
+    )
+    # 接单验证三档（2026-12-17）：不传保持不变；写入时同步旧布尔字段，
+    # 保证上一发布版本仍能按旧逻辑工作，便于回滚。
+    accept_captcha_mode: Literal["NONE", "SELF_HOSTED", "THIRD_PARTY"] | None = Field(
+        default=None,
+        description="接单验证方式：NONE=不验证 / SELF_HOSTED=本站图形码 / THIRD_PARTY=第三方人机验证",
     )
     max_online_devices: int | None = Field(
         default=None,
@@ -209,6 +215,10 @@ class SiteSettingResponse(BaseModel):
     # 安全设置（公开可读：注册页/接单弹窗据此渲染）
     registration_captcha_enabled: bool = True
     accept_captcha_enabled: bool = False
+    # 接单验证三档；详情接口另按「指定单豁免 / 熔断降级」给出实际生效值
+    accept_captcha_mode: str = "NONE"
+    # 服务器是否已配置第三方人机验证密钥（后台据此提示「第三方不可用」）
+    human_verify_configured: bool = False
     max_online_devices: int = 2
     # 登录保持天数（公开可读：登录/注册页可据此提示会话有效期）
     login_session_days: int = 7

@@ -33,7 +33,7 @@ async def update_site_settings(
     payload: SiteSettingUpdate,
     db: DatabaseSession,
     current_admin: Annotated[User, Depends(get_current_admin)],
-) -> SiteSetting:
+) -> SiteSettingResponse:
     setting = await get_or_create_site_setting(db)
     setting.site_name = payload.site_name
     setting.site_description = payload.site_description
@@ -43,8 +43,15 @@ async def update_site_settings(
     # 安全设置：同样仅在显式传入时覆盖
     if payload.registration_captcha_enabled is not None:
         setting.registration_captcha_enabled = payload.registration_captcha_enabled
-    if payload.accept_captcha_enabled is not None:
+    # 接单验证三档（2026-12-17）与旧布尔双向同步，保证回滚时旧版本仍可工作
+    if payload.accept_captcha_mode is not None:
+        setting.accept_captcha_mode = payload.accept_captcha_mode
+        setting.accept_captcha_enabled = payload.accept_captcha_mode != "NONE"
+    elif payload.accept_captcha_enabled is not None:
         setting.accept_captcha_enabled = payload.accept_captcha_enabled
+        setting.accept_captcha_mode = (
+            "SELF_HOSTED" if payload.accept_captcha_enabled else "NONE"
+        )
     if payload.max_online_devices is not None:
         setting.max_online_devices = payload.max_online_devices
     # 登录保持天数：None=不改动；只影响之后建立的登录会话
@@ -106,7 +113,10 @@ async def update_site_settings(
     if setting.hall_sort_mode != old_hall_sort_mode:
         # 排序方向变了：广播给在线大厅（post-commit 注册，回滚时自动作废）
         await broadcast_hall_sort_changed(sort_mode=setting.hall_sort_mode)
-    return setting
+    # human_verify_configured 不是数据库列，按当前服务器 env 回填给后台提示
+    response = SiteSettingResponse.model_validate(setting)
+    response.human_verify_configured = settings.human_verify_configured
+    return response
 
 
 @router.put("/logo", response_model=SiteSettingResponse, summary="上传站点 Logo")

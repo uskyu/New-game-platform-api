@@ -434,6 +434,11 @@ class OrderAcceptRequest(BaseModel):
 
     captcha_id: str | None = Field(default=None, max_length=64, description="验证码ID")
     captcha_code: str | None = Field(default=None, max_length=10, description="验证码字符")
+    # 第三方人机验证票据（后台 mode=THIRD_PARTY 时必填）。票据是 opaque
+    # 一次性字符串，长度未知，给足 4096；服务端只透传核验，不解析内容。
+    human_ticket: str | None = Field(
+        default=None, max_length=4096, description="人机验证票据（third-party 模式必填）"
+    )
 
     model_config = ConfigDict(extra="forbid")
 
@@ -692,10 +697,18 @@ class OrderResponse(BaseModel):
     accept_window_pending: bool = Field(
         default=False, description="接单等待时间是否尚未计算（WS 基础卡片专用）"
     )
-    # 接单图形验证码：由后台「接单需要验证码」开关决定，仅订单详情接口回填；
+    # 接单验证：由后台三档开关（accept_captcha_mode）决定，仅订单详情接口
+    # 回填；指定派单（designated_booster_id 非空）对当前查看者一律返回 False。
     # 列表接口保持默认 False，避免为每页订单多查一次设置。
     accept_captcha_required: bool = Field(
-        default=False, description="接当前订单是否需要图形验证码（由服务端后台开关决定）"
+        default=False, description="接当前订单是否需要本站图形验证码"
+    )
+    accept_human_verify_required: bool = Field(
+        default=False, description="接当前订单是否需要第三方人机验证（壹云 hv）"
+    )
+    accept_captcha_mode: str = Field(
+        default="NONE",
+        description="接单实际生效的验证方式：NONE/SELF_HOSTED/THIRD_PARTY",
     )
 
     payment_status: str = Field(default=PaymentStatus.UNPAID.value, description="支付状态")

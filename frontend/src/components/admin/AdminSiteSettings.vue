@@ -16,6 +16,8 @@ const form = reactive({
   hall_sort_mode: 'NEWEST',
   registration_captcha_enabled: true,
   accept_captcha_enabled: false,
+  // 接单验证三档：NONE=不验证 / SELF_HOSTED=本站图形码 / THIRD_PARTY=第三方人机验证
+  accept_captcha_mode: 'NONE',
   registration_default_can_publish: true,
   registration_default_can_accept: true,
   publish_permission_apply_enabled: true,
@@ -44,9 +46,12 @@ function sync() {
   form.hall_recent_claims_enabled = store.settings.hall_recent_claims_enabled !== false
   // 大厅排序只认两个已知值，其余（老后端缺字段/脏数据）一律按默认 NEWEST
   form.hall_sort_mode = store.settings.hall_sort_mode === 'OLDEST' ? 'OLDEST' : 'NEWEST'
-  // 注册验证码默认开、接单验证码默认关（与后端 SiteSettingResponse 一致）
+  // 注册验证码默认开、接单验证默认无（与后端 SiteSettingResponse 一致）
   form.registration_captcha_enabled = store.settings.registration_captcha_enabled !== false
-  form.accept_captcha_enabled = store.settings.accept_captcha_enabled === true
+  // 三档开关：优先读新字段；老后端只有布尔时按旧值映射
+  form.accept_captcha_mode = store.settings.accept_captcha_mode
+    || (store.settings.accept_captcha_enabled === true ? 'SELF_HOSTED' : 'NONE')
+  form.accept_captcha_enabled = form.accept_captcha_mode !== 'NONE'
   // 注册权限默认开（生产站现状），申请入口默认开；只有后端明确 false 才关闭
   form.registration_default_can_publish = store.settings.registration_default_can_publish !== false
   form.registration_default_can_accept = store.settings.registration_default_can_accept !== false
@@ -143,7 +148,8 @@ async function save() {
     hall_recent_claims_enabled: form.hall_recent_claims_enabled,
     hall_sort_mode: form.hall_sort_mode,
     registration_captcha_enabled: form.registration_captcha_enabled,
-    accept_captcha_enabled: form.accept_captcha_enabled,
+    accept_captcha_enabled: form.accept_captcha_mode !== 'NONE',
+    accept_captcha_mode: form.accept_captcha_mode,
     // 布尔值必须显式发送（包括 false），后端按全量表单保存
     registration_default_can_publish: form.registration_default_can_publish,
     registration_default_can_accept: form.registration_default_can_accept,
@@ -362,19 +368,32 @@ onMounted(async () => {
             </button>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-2">
             <div>
-              <p class="text-sm font-medium text-ink-1">接单需要验证码</p>
-              <p class="mt-1 text-xs leading-5 text-ink-3">开启后打手接单弹窗会要求输入图形验证码，每次接单验证码一次性使用。</p>
+              <p class="text-sm font-medium text-ink-1">接单验证方式</p>
+              <p class="mt-1 text-xs leading-5 text-ink-3">
+                「本站图形码」用服务器自己生成的图片验证码；「第三方」用壹云人机验证（需服务器配置密钥）。
+                指定派单（指定人接手）无论哪种方式都免验证。
+              </p>
             </div>
-            <button
-              type="button"
-              :class="form.accept_captcha_enabled ? 'filter-pill-active' : 'filter-pill'"
-              :aria-pressed="form.accept_captcha_enabled"
-              @click="form.accept_captcha_enabled = !form.accept_captcha_enabled"
-            >
-              {{ form.accept_captcha_enabled ? '开启' : '已关闭' }}
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-for="mode in [
+                  { value: 'NONE', label: '无' },
+                  { value: 'SELF_HOSTED', label: '本站图形码' },
+                  { value: 'THIRD_PARTY', label: '第三方人机验证' },
+                ]"
+                :key="mode.value"
+                type="button"
+                :class="form.accept_captcha_mode === mode.value ? 'filter-pill-active' : 'filter-pill'"
+                :aria-pressed="form.accept_captcha_mode === mode.value"
+                @click="form.accept_captcha_mode = mode.value"
+              >{{ mode.label }}</button>
+              <span
+                v-if="form.accept_captcha_mode === 'THIRD_PARTY' && !store.settings.human_verify_configured"
+                class="text-[11px] text-warning"
+              >服务器未配置第三方密钥，保存后将自动使用本站图形码</span>
+            </div>
           </div>
 
           <div>

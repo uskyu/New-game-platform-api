@@ -24,6 +24,7 @@ import api from '@/utils/api'
 import { formatDateTime, formatDueCountdown, formatFeeRate, formatMoneyFixed, formatOrderPrice, formatPayoutDelay, formatPrice, formatSettlementDelay, formatShortDate, getAcceptWaitMeta, payoutDelayInfo, serverNow } from '@/utils/display'
 import { CANCEL_PENDING_CLAIM_META, getClaimSettlementMeta, getOrderStatusBadgeClass, getOrderStatusLabel, getOrderStatusMeta, getHumanStatusLabel, getHumanStatusSubtitle } from '@/utils/order'
 import { measureOrderFlowStage } from '@/utils/orderFlowTiming'
+import { requestHumanVerifyTicket } from '@/utils/humanVerify'
 
 const props = defineProps({
   id: {
@@ -99,11 +100,24 @@ const claimCaptchaLoading = ref(false)
 const claimCaptchaError = ref('')
 let claimCaptchaSeq = 0
 const claimCaptchaRequired = computed(() => Boolean(order.value?.accept_captcha_required))
-const claimCaptchaReady = computed(
-  () => !claimCaptchaRequired.value || (!!claimCaptchaId.value && claimCaptchaCode.value.trim() !== ''),
+// 第三方人机验证（后台 mode=THIRD_PARTY）：详情响应回填，指定单恒为 false。
+const claimHumanVerifyRequired = computed(
+  () => Boolean(order.value?.accept_human_verify_required),
 )
+const claimHumanVerifyLoading = ref(false)
+const claimCaptchaReady = computed(() => {
+  // 第三方档：票据在点「确认接单」时才弹窗获取，按钮无需预先满足条件
+  if (claimHumanVerifyRequired.value) return true
+  return !claimCaptchaRequired.value
+    || (!!claimCaptchaId.value && claimCaptchaCode.value.trim() !== '')
+})
 
 async function refreshAcceptCaptcha({ autoRetry = true } = {}) {
+  // 第三方人机验证档：本单不需要本站图形码，避免白打一次 accept-captcha
+  if (claimHumanVerifyRequired.value) {
+    clearClaimCaptcha()
+    return
+  }
   if (!claimCaptchaRequired.value) {
     clearClaimCaptcha()
     return
@@ -391,6 +405,8 @@ const claimButtonLabel = computed(() => {
 })
 const claimConfirmLabel = computed(() => {
   if (actionLoading.value) return '接手中…'
+  if (claimHumanVerifyLoading.value) return '验证中…'
+  if (claimHumanVerifyRequired.value) return '验证并接单'
   if (acceptWaitSeconds.value > 0) return `接手订单（${acceptWaitSeconds.value} 秒后可接）`
   return '接手订单'
 })
@@ -912,7 +928,7 @@ function closeClaimFailModal() {
 }
 
 function closeClaimModal() {
-  if (actionLoading.value) {
+  if (actionLoading.value || claimHumanVerifyLoading.value) {
     return
   }
   showClaimModal.value = false
@@ -949,22 +965,48 @@ function closeDailyLimitModal() {
 }
 
 async function handleConfirmClaim() {
-  if (actionLoading.value) return
+  if (actionLoading.value || claimHumanVerifyLoading.value) return
   // 按钮在缺验证码时是禁用态，这里再兜一层，避免键盘回车/程序化触发提交
   if (!claimCaptchaReady.value) {
     errorMessage.value = '请先输入验证码'
     return
   }
-  actionLoading.value = true
   errorMessage.value = ''
   successMessage.value = ''
+
+  // 第三方人机验证：点确认时才弹厂商弹层，拿到一次性票据后随请求提交。
+  // 票据由服务端 siteverify 核验，前端不接触 app_secret。
+  let humanTicket = null
+  if (claimHumanVerifyRequired.value) {
+    claimHumanVerifyLoading.value = true
+    try {
+      humanTicket = await requestHumanVerifyTicket()
+    } catch (err) {
+      claimHumanVerifyLoading.value = false
+      errorMessage.value = err?.message || '人机验证未通过，请重试'
+      return
+    }
+    claimHumanVerifyLoading.value = false
+    if (!humanTicket) {
+      errorMessage.value = '人机验证未通过，请重试'
+      return
+    }
+  }
+
+  actionLoading.value = true
   let acceptSucceeded = false
   try {
     const orderId = order.value.id
-    // 接单验证码开启时按后端契约带上 body；关闭时保持旧的无 body 请求
-    const acceptPayload = claimCaptchaRequired.value
-      ? { captcha_id: claimCaptchaId.value, captcha_code: claimCaptchaCode.value.trim() }
-      : undefined
+    // 三种契约：第三方档带 human_ticket；本站图形码档带 captcha_id/code；
+    // 无验证档保持旧的无 body 请求。
+    let acceptPayload
+    if (claimHumanVerifyRequired.value) {
+      acceptPayload = { human_ticket: humanTicket }
+    } else if (claimCaptchaRequired.value) {
+      acceptPayload = { captcha_id: claimCaptchaId.value, captcha_code: claimCaptchaCode.value.trim() }
+    } else {
+      acceptPayload = undefined
+    }
     const result = await measureOrderFlowStage(
       'order_accept',
       'accept_api',
@@ -995,6 +1037,21 @@ async function handleConfirmClaim() {
         clearClaimCaptcha()
         errorMessage.value = ''
         await prepareBoosterTagBeforeClaim(true)
+        return
+      }
+      // 第三方验证服务不可用：服务端已打开熔断并降级为本站图形码。
+      // 重新走一遍接单入口（会静默刷新详情拿到 SELF_HOSTED 标记并拉图形码），
+      // 不让用户对着一个注定失败的按钮干等。
+      if (result.detail?.code === 'human_verify_unavailable') {
+        clearClaimCaptcha()
+        // openClaimModal 会拦 actionLoading；先释放再重新走入口
+        actionLoading.value = false
+        await openClaimModal()
+        if (showClaimModal.value) {
+          errorMessage.value = '验证服务暂不可用，已切换为图形验证码，请重新输入'
+        } else {
+          errorMessage.value = result.error || '验证服务暂不可用，请稍后重试'
+        }
         return
       }
       // 验证码无论因何失败都已被服务端消费（校验成功后才可能落到其他
@@ -2542,9 +2599,13 @@ onUnmounted(() => {
                 {{ claimCaptchaError }}
               </p>
             </div>
+            <!-- 第三方人机验证（后台 mode=THIRD_PARTY）：点确认时弹厂商弹层 -->
+            <div v-if="claimHumanVerifyRequired" class="message-info mt-4 text-sm leading-6">
+              本单接单需要人机验证。点击「验证并接单」会弹出验证窗口，通过后自动提交接单。
+            </div>
             <div class="mt-6 flex gap-3">
-              <button type="button" class="btn-secondary flex-1" :disabled="actionLoading" @click="closeClaimModal">取消</button>
-              <button type="button" class="btn-primary flex-1" :disabled="actionLoading || acceptWaitSeconds > 0 || !claimCaptchaReady" @click="handleConfirmClaim">
+              <button type="button" class="btn-secondary flex-1" :disabled="actionLoading || claimHumanVerifyLoading" @click="closeClaimModal">取消</button>
+              <button type="button" class="btn-primary flex-1" :disabled="actionLoading || claimHumanVerifyLoading || acceptWaitSeconds > 0 || !claimCaptchaReady" @click="handleConfirmClaim">
                 {{ claimConfirmLabel }}
               </button>
             </div>

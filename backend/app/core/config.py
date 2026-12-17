@@ -126,6 +126,28 @@ class Settings(BaseSettings):
     WECHAT_TICKET_TTL_SECONDS: int = 120
     WECHAT_HTTP_TIMEOUT_SECONDS: float = 8.0
 
+    # 第三方人机验证（壹云 hv，2026-12-17）。**只用于接单场景**：
+    # 后台 accept_captcha_mode=THIRD_PARTY 且本组配置齐全时，接单必须携带
+    # 前端 HumanVerify 票据，由服务端调 /hv/v1/siteverify 核验。
+    # AppSecret 只允许存在于服务器 .env，绝不能进仓库、前端或日志。
+    HUMAN_VERIFY_BASE_URL: str = "https://hv-api.captcha.1yidc.com"
+    HUMAN_VERIFY_APP_ID: str = ""
+    HUMAN_VERIFY_APP_SECRET: SecretStr = SecretStr("")
+    HUMAN_VERIFY_TIMEOUT_SECONDS: float = 6.0
+    # 可选：票据 hostname 必须等于该值（如 gdx.qyqyqy.cn）。留空=不校验，
+    # 本地 127.0.0.1 调试不会被误拦；生产建议填写。
+    HUMAN_VERIFY_EXPECTED_HOSTNAME: str = ""
+    # 厂商接口超时/不可用时，熔断自动回退到图形码的时长（秒）。
+    HUMAN_VERIFY_FALLBACK_SECONDS: int = 60
+
+    @property
+    def human_verify_configured(self) -> bool:
+        """AppID 与 AppSecret 都配置后才算可用；缺失时第三方档自动失效。"""
+        return bool(
+            (self.HUMAN_VERIFY_APP_ID or "").strip()
+            and self.HUMAN_VERIFY_APP_SECRET.get_secret_value().strip()
+        )
+
     @property
     def wechat_configured(self) -> bool:
         """AppID、AppSecret、回调地址三项都配置后才算可用。"""

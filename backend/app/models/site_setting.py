@@ -41,6 +41,13 @@ class SiteSetting(Base):
     accept_captcha_enabled: Mapped[bool] = mapped_column(
         Boolean(), nullable=False, default=False, server_default="0"
     )
+    # 接单验证方式三档（2026-12-17）：NONE=不验证 / SELF_HOSTED=本站图形码 /
+    # THIRD_PARTY=第三方人机验证（壹云 hv）。与旧布尔 accept_captcha_enabled
+    # 并存：写入时同步（mode != NONE → enabled=1），保证旧版本可平滑回滚。
+    # 指定派单（designated_booster_id 非空）无论哪档都免验证。
+    accept_captcha_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="NONE", server_default="NONE"
+    )
     # 0 = 不限制；正数 = 同一账号最多同时登录的设备数，超限挤掉最早登录的
     max_online_devices: Mapped[int] = mapped_column(
         Integer(), nullable=False, default=2, server_default="2"
