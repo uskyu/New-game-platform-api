@@ -282,6 +282,11 @@
     @apply shell-container py-8 sm:py-10;
   }
 
+  /* 钱包页手机端贴边：老板 2026-12-18 反馈左右空白太大，容器内边距收到 8px */
+  @media (max-width: 639px) {
+    .wallet-shell { padding-left: 8px; padding-right: 8px; }
+  }
+
   /* 创建页容器：底部固定操作栏占位后的呼吸空间（含安全区） */
   .page-shell--create { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
 

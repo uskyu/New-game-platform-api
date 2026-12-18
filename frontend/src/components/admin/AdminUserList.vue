@@ -14,6 +14,33 @@ const auth = useAuthStore()
 const store = useAdminUsersStore()
 const siteStore = useSiteStore()
 
+// 行操作折叠为一个铅笔按钮 + 操作弹层（2026-12-18 老板：9 个按钮换行又占地方，
+// 且窄屏要拉到最底部才看得见后面的操作）。
+const actionSheetUser = ref(null)
+
+function openActionSheet(user) {
+  actionSheetUser.value = user
+}
+
+function closeActionSheet() {
+  actionSheetUser.value = null
+}
+
+function runAction(action) {
+  const user = actionSheetUser.value
+  if (!user) return
+  actionSheetUser.value = null
+  if (action === 'transactions') openTransactions(user)
+  else if (action === 'edit') openEdit(user)
+  else if (action === 'orders') openUserOrders(user)
+  else if (action === 'balance') openBalance(user)
+  else if (action === 'deposit') openDeposit(user)
+  else if (action === 'status') toggleStatus(user)
+  else if (action === 'publish') togglePublish(user)
+  else if (action === 'accept') toggleAccept(user)
+  else if (action === 'reset-password') openResetPassword(user)
+}
+
 // ── 筛选（角色两态：管理员 / 打手）──
 
 const filters = reactive({ query: '', role: '', isActive: '', restriction: '' })
@@ -598,16 +625,16 @@ onMounted(async () => {
                     @change="togglePageSelection"
                   />
                 </th>
-                <th>#ID</th>
+                <th class="whitespace-nowrap">ID</th>
                 <th>用户</th>
-                <th>角色</th>
-                <th>状态</th>
-                <th class="text-right">可用余额</th>
-                <th class="text-right">当前保证金</th>
-                <th class="text-right">累计收入</th>
-                <th class="text-right">累计提现</th>
-                <th>注册时间</th>
-                <th class="text-right">操作</th>
+                <th class="whitespace-nowrap">角色</th>
+                <th class="whitespace-nowrap">状态</th>
+                <th class="whitespace-nowrap text-right">余额</th>
+                <th class="whitespace-nowrap text-right">保证金</th>
+                <th class="whitespace-nowrap text-right">收入</th>
+                <th class="whitespace-nowrap text-right">提现</th>
+                <th class="whitespace-nowrap">注册时间</th>
+                <th class="w-12 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -636,37 +663,46 @@ onMounted(async () => {
                     </div>
                   </div>
                 </td>
-                <td><span :class="roleTagClass(user.role)">{{ roleLabel(user.role) }}</span></td>
-                <td><span :class="user.is_active ? 'badge-approved' : 'badge-cancelled'">{{ user.is_active ? '启用' : '禁用' }}</span></td>
+                <td><span class="whitespace-nowrap" :class="roleTagClass(user.role)">{{ roleLabel(user.role) }}</span></td>
+                <td>
+                  <span
+                    v-if="user.is_active"
+                    class="inline-flex text-success"
+                    title="启用"
+                    aria-label="启用"
+                  >
+                    <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5" />
+                    </svg>
+                  </span>
+                  <span
+                    v-else
+                    class="inline-flex text-danger"
+                    title="禁用"
+                    aria-label="禁用"
+                  >
+                    <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  </span>
+                </td>
                 <td class="text-right"><span class="font-semibold tabular-nums text-price">{{ formatPrice(user.wallet?.available) }}</span></td>
                 <td class="text-right"><span class="font-semibold tabular-nums text-warning">{{ formatPrice(user.wallet?.deposit_balance) }}</span></td>
                 <td class="text-right tabular-nums text-ink-2">{{ formatPrice(user.wallet?.total_income) }}</td>
                 <td class="text-right tabular-nums text-ink-2">{{ formatPrice(user.wallet?.total_withdrawn) }}</td>
                 <td class="whitespace-nowrap text-ink-3">{{ formatDateTime(user.created_at) }}</td>
-                <td>
-                  <div class="flex flex-wrap justify-end gap-1.5">
-                    <button type="button" class="btn-ghost !px-3 !py-1.5" @click="openEdit(user)">编辑</button>
-                    <button type="button" class="btn-secondary !px-3 !py-1.5" @click="openTransactions(user)">明细</button>
-                    <button v-if="user.role !== 'ADMIN'" type="button" class="btn-ghost !px-3 !py-1.5" @click="openResetPassword(user)">重置密码</button>
-                    <button type="button" class="btn-ghost !px-3 !py-1.5" @click="toggleStatus(user)">{{ user.is_active ? '禁用' : '启用' }}</button>
-                    <button
-                      type="button"
-                      class="btn-ghost !px-3 !py-1.5"
-                      :disabled="isSelf(user) || user.role === 'ADMIN'"
-                      :title="user.role === 'ADMIN' ? '管理员发单不受限制' : (isSelf(user) ? '不能给自己设置' : '')"
-                      @click="togglePublish(user)"
-                    >{{ publishActionLabel(user) }}</button>
-                    <button
-                      type="button"
-                      class="btn-ghost !px-3 !py-1.5"
-                      :disabled="isSelf(user)"
-                      :title="isSelf(user) ? '不能给自己设置' : ''"
-                      @click="toggleAccept(user)"
-                    >{{ (user.can_accept ?? true) ? '禁接单' : '解除禁接单' }}</button>
-                    <button type="button" class="btn-ghost !px-3 !py-1.5" @click="openBalance(user)">调余额</button>
-                    <button type="button" class="btn-ghost !px-3 !py-1.5" @click="openDeposit(user)">调保证金</button>
-                    <button type="button" class="btn-ghost !px-3 !py-1.5" @click="openUserOrders(user)">订单</button>
-                  </div>
+                <td class="text-right">
+                  <button
+                    type="button"
+                    class="app-icon-button"
+                    :title="`操作 ${user.username}`"
+                    :aria-label="`操作 ${user.username}`"
+                    @click="openActionSheet(user)"
+                  >
+                    <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                    </svg>
+                  </button>
                 </td>
               </tr>
             </tbody>
@@ -702,28 +738,18 @@ onMounted(async () => {
             <p class="mt-1 text-xs tabular-nums text-ink-3">
               收入 {{ formatPrice(user.wallet?.total_income) }} · 提现 {{ formatPrice(user.wallet?.total_withdrawn) }} · 注册于 {{ formatDateTime(user.created_at) }}
             </p>
-            <div class="mt-3 flex flex-wrap gap-2">
-              <button type="button" class="btn-secondary min-h-[44px] !px-4 !py-2" @click="openTransactions(user)">明细</button>
-              <button type="button" class="btn-ghost min-h-[44px] !px-4 !py-2" @click="openEdit(user)">编辑</button>
-              <button v-if="user.role !== 'ADMIN'" type="button" class="btn-ghost min-h-[44px] !px-4 !py-2" @click="openResetPassword(user)">重置密码</button>
-              <button type="button" class="btn-ghost min-h-[44px] !px-4 !py-2" @click="toggleStatus(user)">{{ user.is_active ? '禁用' : '启用' }}</button>
+            <div class="mt-3 flex justify-end">
               <button
                 type="button"
-                class="btn-ghost min-h-[44px] !px-4 !py-2"
-                :disabled="isSelf(user) || user.role === 'ADMIN'"
-                :title="user.role === 'ADMIN' ? '管理员发单不受限制' : (isSelf(user) ? '不能给自己设置' : '')"
-                @click="togglePublish(user)"
-              >{{ publishActionLabel(user) }}</button>
-              <button
-                type="button"
-                class="btn-ghost min-h-[44px] !px-4 !py-2"
-                :disabled="isSelf(user)"
-                :title="isSelf(user) ? '不能给自己设置' : ''"
-                @click="toggleAccept(user)"
-              >{{ (user.can_accept ?? true) ? '禁接单' : '解除禁接单' }}</button>
-              <button type="button" class="btn-ghost min-h-[44px] !px-4 !py-2" @click="openBalance(user)">调余额</button>
-              <button type="button" class="btn-ghost min-h-[44px] !px-4 !py-2" @click="openDeposit(user)">调保证金</button>
-              <button type="button" class="btn-ghost min-h-[44px] !px-4 !py-2" @click="openUserOrders(user)">订单</button>
+                class="btn-secondary min-h-[44px] !px-4 !py-2"
+                :aria-label="`操作 ${user.username}`"
+                @click="openActionSheet(user)"
+              >
+                <svg viewBox="0 0 24 24" class="mr-1.5 h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+                操作
+              </button>
             </div>
           </article>
         </div>
@@ -754,6 +780,51 @@ onMounted(async () => {
         </div>
       </template>
     </template>
+
+    <!-- 行操作弹层：铅笔按钮 → 全部操作集中在这里 -->
+    <teleport to="body">
+      <div v-if="actionSheetUser" class="modal-scrim modal-scrim--sheet" @click.self="closeActionSheet">
+        <div class="modal-card modal-sheet !max-w-[420px]" role="dialog" aria-modal="true" aria-label="用户操作">
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-lg font-semibold text-ink-1">用户操作</h3>
+            <button type="button" class="btn-ghost !min-h-[44px] !px-3" @click="closeActionSheet">关闭</button>
+          </div>
+          <p class="mt-1 text-sm text-ink-3">
+            {{ actionSheetUser.username }} · ID {{ actionSheetUser.id }} · {{ roleLabel(actionSheetUser.role) }}
+          </p>
+          <div class="mt-4 grid grid-cols-2 gap-2">
+            <button type="button" class="btn-secondary min-h-[44px] !px-3" @click="runAction('transactions')">明细</button>
+            <button type="button" class="btn-ghost min-h-[44px] !px-3" @click="runAction('edit')">编辑资料</button>
+            <button type="button" class="btn-ghost min-h-[44px] !px-3" @click="runAction('orders')">订单</button>
+            <button type="button" class="btn-ghost min-h-[44px] !px-3" @click="runAction('balance')">调余额</button>
+            <button type="button" class="btn-ghost min-h-[44px] !px-3" @click="runAction('deposit')">调保证金</button>
+            <button type="button" class="btn-ghost min-h-[44px] !px-3" @click="runAction('status')">
+              {{ actionSheetUser.is_active ? '禁用账号' : '启用账号' }}
+            </button>
+            <button
+              type="button"
+              class="btn-ghost min-h-[44px] !px-3"
+              :disabled="isSelf(actionSheetUser) || actionSheetUser.role === 'ADMIN'"
+              :title="actionSheetUser.role === 'ADMIN' ? '管理员发单不受限制' : (isSelf(actionSheetUser) ? '不能给自己设置' : '')"
+              @click="runAction('publish')"
+            >{{ publishActionLabel(actionSheetUser) }}</button>
+            <button
+              type="button"
+              class="btn-ghost min-h-[44px] !px-3"
+              :disabled="isSelf(actionSheetUser)"
+              :title="isSelf(actionSheetUser) ? '不能给自己设置' : ''"
+              @click="runAction('accept')"
+            >{{ (actionSheetUser.can_accept ?? true) ? '禁接单' : '解除禁接单' }}</button>
+            <button
+              v-if="actionSheetUser.role !== 'ADMIN'"
+              type="button"
+              class="btn-ghost min-h-[44px] !px-3"
+              @click="runAction('reset-password')"
+            >重置密码</button>
+          </div>
+        </div>
+      </div>
+    </teleport>
 
     <!-- 批量发单权限二次确认 -->
     <div v-if="bulkModal" class="modal-scrim modal-scrim--sheet">

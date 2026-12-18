@@ -346,7 +346,8 @@ describe('发单权限 UI 契约', () => {
     expect(toggleSource).toMatch(/已解除发单封禁/)
     expect(toggleSource).toMatch(/已开通发单权限/)
     expect(toggleSource).toMatch(/已封禁发单/)
-    expect(userListSource).toMatch(/publishActionLabel\(user\)/)
+    // 2026-12-18：行操作收进铅笔弹层，标签函数改用 actionSheetUser
+    expect(userListSource).toMatch(/publishActionLabel\(actionSheetUser\)/)
 
     // 全站管控关闭时显示横幅（进入管理页强制刷新设置）
     expect(userListSource).toMatch(/siteStore\.settings\.publish_permission_required === false/)

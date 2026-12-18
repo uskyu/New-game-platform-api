@@ -51,6 +51,40 @@ function loadScript() {
 }
 
 /**
+ * 打开验证弹层期间锁住页面滚动，并在关闭后回到原位置。
+ *
+ * 2026-12-18 老板反馈：部分浏览器（尤其手机 WebView / 内置浏览器）在验证框
+ * 弹出时「整个网页会移动」。原因有两类：a) 弹层出现/消失时页面滚动条宽度
+ * 变化，桌面端会左右抽动；b) 移动端 WebView 会把页面滚到弹层锚点，关闭后
+ * 停在别处。这里统一处理：隐藏滚动条并补 padding（不抽动）、锁住滚动，
+ * 关闭时恢复原 scrollY 与样式。
+ */
+function lockPageScrollForOverlay() {
+  if (typeof document === 'undefined') return () => {}
+  const body = document.body
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth
+  const prevOverflow = body.style.overflow
+  const prevPaddingRight = body.style.paddingRight
+
+  body.style.overflow = 'hidden'
+  if (scrollbarWidth > 0) {
+    const current = parseFloat(window.getComputedStyle(body).paddingRight) || 0
+    body.style.paddingRight = `${current + scrollbarWidth}px`
+  }
+
+  return () => {
+    body.style.overflow = prevOverflow
+    body.style.paddingRight = prevPaddingRight
+    try {
+      window.scrollTo(0, scrollY)
+    } catch (err) {
+      // 个别 WebView 不支持 scrollTo，忽略即可
+    }
+  }
+}
+
+/**
  * 弹一次人机验证，成功 resolve 票据字符串。
  * 失败 reject 一个带 `code` 的 Error（sdk_load_failed / vendor_error / timeout）。
  * 并发调用复用同一个进行中的请求，不会叠出两个弹层。
@@ -87,6 +121,9 @@ export async function requestHumanVerifyTicket() {
         finish(hvError('timeout', '人机验证超时，请重试'))
       }, SHOW_TIMEOUT_MS)
 
+      // 弹层出现前锁滚动，关闭/取消/超时都恢复原位（部分浏览器会整页位移）
+      const releaseScroll = lockPageScrollForOverlay()
+
       function finish(error, ticket) {
         if (settled) return
         settled = true
@@ -97,6 +134,7 @@ export async function requestHumanVerifyTicket() {
         } catch (err) {
           // 销毁失败不影响结果，下一次会重新 create
         }
+        releaseScroll()
         activeRequest = null
         if (error) reject(error)
         else resolve(ticket)

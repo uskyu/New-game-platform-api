@@ -14,8 +14,14 @@ describe('钱包页紧凑记录区', () => {
   it('使用一行筛选栏懒加载三类记录，并用短加载条替代多张骨架卡', () => {
     compileView(walletSource, 'WalletView.vue')
     expect(walletSource).toContain("const activeHistoryFilter = ref('transactions')")
-    expect(walletSource).toContain('id="wallet-history-filter"')
-    expect(walletSource).toContain('@change="handleHistoryFilterChange"')
+    // 2026-12-18：账户记录与交付结算合并为一张卡，下拉筛选改为卡内四页签
+    expect(walletSource).toContain('账户与订单')
+    expect(walletSource).toContain('WALLET_PANEL_TAB_DEFS')
+    expect(walletSource).toContain('@click="switchWalletPanel(tab.id)"')
+    for (const label of ['交易中订单', '资金流水', '充值记录', '提现记录']) {
+      expect(walletSource).toContain(label)
+    }
+    expect(walletSource).toContain("walletPanelTab === 'claims'")
     expect(walletSource).toContain('async function loadHistory(')
     expect(walletSource).toContain('const WALLET_HISTORY_PAGE_SIZE = 6')
     expect(walletSource).toContain('wallet-history-progress')
@@ -70,7 +76,7 @@ describe('钱包页紧凑记录区', () => {
     expect(walletSource).toContain('保证金管理')
     expect(walletSource).toContain('openDepositModal')
     expect(walletSource).toContain('ref="depositModalTrigger"')
-    expect(walletSource).toContain('查看权益')
+    expect(walletSource).toContain('权益 →')
     expect(walletSource).toContain('submitDepositTransfer')
     expect(walletSource).toContain('submitDepositReturn')
   })
