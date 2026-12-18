@@ -59,13 +59,18 @@ describe('钱包页紧凑记录区', () => {
     expect(walletSource).toContain('watch(showWithdrawalModal')
     expect(walletSource).toContain('ref="withdrawAmountInput"')
     expect(walletSource).toContain('class="surface-card p-4 sm:p-5"')
-    expect(walletSource).toContain('surface-card border-primary/30 p-4 sm:p-5')
+    // 保证金卡改为顶部中等密度卡（2026-12-18），类名随实现更新
+    expect(walletSource).toContain('surface-card border-primary/30 p-3 sm:p-4')
   })
 
   it('充值、结算与保证金功能仍保留', () => {
     expect(walletSource).toContain('提交申请')
     expect(walletSource).toContain('交付结算中的订单')
-    expect(walletSource).toContain('保证金权益')
+    // 保证金管理：顶部摘要卡 + 弹层（转入/转回仍在）
+    expect(walletSource).toContain('保证金管理')
+    expect(walletSource).toContain('openDepositModal')
+    expect(walletSource).toContain('ref="depositModalTrigger"')
+    expect(walletSource).toContain('查看权益')
     expect(walletSource).toContain('submitDepositTransfer')
     expect(walletSource).toContain('submitDepositReturn')
   })

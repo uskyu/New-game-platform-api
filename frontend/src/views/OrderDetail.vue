@@ -991,6 +991,12 @@ async function handleConfirmClaim() {
       humanTicket = await requestHumanVerifyTicket()
     } catch (err) {
       claimHumanVerifyLoading.value = false
+      if (err?.code === 'cancelled') {
+        // 用户主动点 X 关闭：不报错、不弹失败框，直接恢复可点状态，
+        // 再点「接手订单」会重新弹验证（2026-12-18 老板反馈）。
+        errorMessage.value = ''
+        return
+      }
       errorMessage.value = err?.message || '人机验证未通过，请重试'
       return
     }

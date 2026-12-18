@@ -61,6 +61,28 @@ export async function requestHumanVerifyTicket() {
     await loadScript()
     return new Promise((resolve, reject) => {
       let settled = false
+      let instance = null
+      // SDK 点「X」关闭时**不触发任何回调**（2026-12-18 实测）：不主动探测的话
+      // 这个等待会一直挂到 120 秒超时，activeRequest 不释放，用户再点接单就
+      // 永远弹不出验证框。这里轮询 hv-root：先看到它可见、之后变隐藏/移除，
+      // 判定为「用户取消」并立即释放，下一次点击可以重新弹。
+      let seenVisible = false
+      const watcher = window.setInterval(() => {
+        if (settled) return
+        const root = document.querySelector('hv-root')
+        if (!root) {
+          if (seenVisible) finish(hvError('cancelled', '已取消人机验证'))
+          return
+        }
+        const hidden = root.hasAttribute('hidden')
+          || window.getComputedStyle(root).display === 'none'
+        if (!hidden) {
+          seenVisible = true
+          return
+        }
+        if (seenVisible) finish(hvError('cancelled', '已取消人机验证'))
+      }, 400)
+
       const timer = setTimeout(() => {
         finish(hvError('timeout', '人机验证超时，请重试'))
       }, SHOW_TIMEOUT_MS)
@@ -69,13 +91,19 @@ export async function requestHumanVerifyTicket() {
         if (settled) return
         settled = true
         window.clearTimeout(timer)
+        window.clearInterval(watcher)
+        try {
+          instance?.destroy?.()
+        } catch (err) {
+          // 销毁失败不影响结果，下一次会重新 create
+        }
         activeRequest = null
         if (error) reject(error)
         else resolve(ticket)
       }
 
       try {
-        const instance = window.HumanVerify.create({
+        instance = window.HumanVerify.create({
           appId: APP_ID,
           mode: 'popup',
           onSuccess: (ticket) => finish(null, String(ticket || '')),

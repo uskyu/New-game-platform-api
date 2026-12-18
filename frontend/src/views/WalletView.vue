@@ -171,6 +171,30 @@ const depositError = ref('')
 const depositMessage = ref({ type: '', text: '' })
 const submittingDeposit = ref(false)
 
+// 保证金管理弹层（2026-12-18 老板要求）：顶部一行摘要卡，转入/转回放进弹层，
+// 卡片高度从原来的长表单压到约 1/4，也不再占页面底部。
+const showDepositModal = ref(false)
+const depositModalTrigger = ref(null)
+const depositModalBusy = computed(
+  () =>
+    submittingDeposit.value
+    || submittingDepositReturn.value
+    || Boolean(walletStore.depositSubmitting),
+)
+
+function openDepositModal() {
+  depositError.value = ''
+  depositReturnError.value = ''
+  depositMessage.value = { type: '', text: '' }
+  showDepositModal.value = true
+}
+
+function closeDepositModal() {
+  if (depositModalBusy.value) return
+  showDepositModal.value = false
+  nextTick(() => depositModalTrigger.value?.focus())
+}
+
 // 保证金模式未开启但有余额时也要展示卡片，保证用户能把钱转回去
 const showDepositCard = computed(
   () => Boolean(depositOverview.value?.enabled) || Number(depositOverview.value?.deposit_balance || 0) > 0
@@ -649,6 +673,49 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <!-- 保证金：顶部中等密度卡（2026-12-18 老板：移到顶部，高度约为原长卡的一半；
+         余额/档位/可用余额/三项权益都在，转入转回仍在弹层，避免撑回长表单） -->
+    <section
+      v-if="!authStore.isAdmin && showDepositCard"
+      class="surface-card border-primary/30 p-3 sm:p-4"
+    >
+      <div class="flex items-center gap-2.5">
+        <div class="min-w-0 flex-1">
+          <p class="whitespace-nowrap text-[11px] leading-4 text-ink-3">保证金余额</p>
+          <p class="whitespace-nowrap text-lg font-semibold leading-6 tabular-nums text-ink-1 sm:text-xl">{{ formatPrice(depositOverview?.deposit_balance) }}</p>
+        </div>
+        <span class="tag shrink-0">{{ depositTierText }}</span>
+        <button
+          type="button"
+          ref="depositModalTrigger"
+          class="btn-secondary min-h-[40px] shrink-0 !px-3 text-xs sm:!px-4 sm:text-sm"
+          @click="openDepositModal"
+        >管理</button>
+      </div>
+
+      <div class="mt-2 grid grid-cols-3 gap-2">
+        <div class="rounded-tile bg-surface-2 px-2 py-1.5">
+          <p class="text-[10px] leading-4 text-ink-3">可用余额</p>
+          <p class="truncate text-xs font-semibold tabular-nums leading-5 text-ink-1">{{ formatPrice(depositOverview?.available_balance) }}</p>
+        </div>
+        <div class="rounded-tile bg-surface-2 px-2 py-1.5">
+          <p class="text-[10px] leading-4 text-ink-3">接单等待</p>
+          <p class="truncate text-xs font-semibold tabular-nums leading-5 text-ink-1">{{ depositWaitText }}</p>
+        </div>
+        <div class="rounded-tile bg-surface-2 px-2 py-1.5">
+          <p class="text-[10px] leading-4 text-ink-3">结账时效</p>
+          <p class="truncate text-xs font-semibold tabular-nums leading-5 text-ink-1">{{ depositSettleText }}</p>
+        </div>
+      </div>
+
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p class="text-[11px] leading-4 text-ink-3">
+          接单免冻结赔付金 <span class="font-semibold text-ink-1">{{ depositOverview?.exempt_compensation ? '是' : '否' }}</span>
+        </p>
+        <router-link :to="{ name: 'deposit' }" class="text-[11px] font-semibold text-primary hover:underline">查看权益 →</router-link>
+      </div>
+    </section>
+
     <div v-if="withdrawMessage.type === 'success' && withdrawMessage.text" class="message-success">
       {{ withdrawMessage.text }}
     </div>
@@ -887,101 +954,86 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <!-- 保证金：可用余额转入保证金，按门槛匹配阶梯权益 -->
-    <section v-if="!authStore.isAdmin && showDepositCard" class="surface-card border-primary/30 p-4 sm:p-5">
-      <div class="flex items-center justify-between gap-4">
-        <div>
-          <h2 class="text-lg font-semibold text-ink-1 sm:text-xl">保证金权益</h2>
-          <p class="mt-1 text-sm text-ink-2">余额越充足，接单等待越短、结账越快。</p>
+    <!-- 保证金管理弹层：转入 / 转回 + 档位权益摘要 -->
+    <teleport to="body">
+      <div v-if="showDepositModal" class="modal-scrim modal-scrim--sheet" @click.self="closeDepositModal">
+        <div class="modal-card modal-sheet !max-w-[520px]" role="dialog" aria-modal="true" aria-label="保证金管理">
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-lg font-semibold text-ink-1">保证金管理</h3>
+            <button type="button" class="btn-ghost !min-h-[44px] !px-3" :disabled="depositModalBusy" @click="closeDepositModal">关闭</button>
+          </div>
+          <p class="mt-1 text-sm text-ink-3">
+            当前保证金 {{ formatPrice(depositOverview?.deposit_balance) }} · 档位 {{ depositTierText }}
+          </p>
+          <p class="mt-1 text-xs text-ink-3">
+            接单等待 {{ depositWaitText }} · 免冻结赔付金 {{ depositOverview?.exempt_compensation ? '是' : '否' }} · 结账 {{ depositSettleText }}
+          </p>
+
+          <div v-if="depositMessage.text" class="mt-3" :class="messageClass(depositMessage.type)">
+            {{ depositMessage.text }}
+          </div>
+
+    <div class="mt-4 grid max-w-3xl gap-4 sm:grid-cols-2">
+            <form v-if="depositOverview?.enabled" class="grid content-start gap-3" @submit.prevent="submitDepositTransfer">
+              <div>
+                <label class="label" for="deposit-amount">转入保证金（元）</label>
+                <input
+                  id="deposit-amount"
+                  v-model="depositForm.amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  class="input min-h-[44px]"
+                  :class="{ 'input-error': depositError }"
+                  placeholder="例如 100"
+                />
+                <p v-if="depositError" class="mt-2 text-xs text-danger">{{ depositError }}</p>
+                <p class="helper-text">从可用余额转入，转入后即冻结。</p>
+              </div>
+              <button
+                class="btn-primary min-h-[44px]"
+                :disabled="submittingDeposit || walletStore.depositSubmitting"
+              >
+                {{ submittingDeposit ? '转入中...' : '转入保证金' }}
+              </button>
+            </form>
+            <p v-else class="text-sm text-ink-3">保证金功能未开启，暂时不能缴纳。</p>
+
+            <form v-if="hasDepositBalance" class="grid content-start gap-3" @submit.prevent="submitDepositReturn">
+              <div>
+                <label class="label" for="deposit-return-amount">转回余额（元）</label>
+                <input
+                  id="deposit-return-amount"
+                  v-model="depositReturnForm.amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  class="input min-h-[44px]"
+                  :class="{ 'input-error': depositReturnError }"
+                  :disabled="!depositOverview?.can_return"
+                  placeholder="例如 100"
+                />
+                <p v-if="depositReturnError" class="mt-2 text-xs text-danger">{{ depositReturnError }}</p>
+                <p v-if="!depositOverview?.can_return && depositOverview?.return_block_reason" class="mt-2 text-xs text-warning">
+                  {{ depositOverview.return_block_reason }}
+                </p>
+                <p v-else class="helper-text">
+                  转回后保证金减少，档位权益会随之变化。最后一单完结后冷却
+                  {{ depositOverview?.return_cooldown_days || 7 }} 天即可转回。
+                </p>
+              </div>
+              <button
+                class="btn-secondary min-h-[44px]"
+                :disabled="!depositOverview?.can_return || submittingDepositReturn || walletStore.depositSubmitting"
+              >
+                {{ submittingDepositReturn ? '转回中...' : '转回余额' }}
+              </button>
+            </form>
+          </div>
+          <router-link :to="{ name: 'deposit' }" class="mt-4 inline-flex text-sm text-primary hover:underline">查看全部档位权益 →</router-link>
         </div>
-        <router-link :to="{ name: 'deposit' }" class="btn-primary !px-4 !py-2 text-sm">查看权益 →</router-link>
       </div>
-
-      <div class="mt-4 grid gap-3 sm:grid-cols-3">
-        <article class="info-tile !p-3 sm:!p-4">
-          <p class="text-xs uppercase tracking-[0.16em] text-ink-2">保证金余额</p>
-          <p class="mt-1.5 text-lg font-semibold tabular-nums text-ink-1 sm:text-xl">{{ formatPrice(depositOverview?.deposit_balance) }}</p>
-        </article>
-        <article class="info-tile !p-3 sm:!p-4">
-          <p class="text-xs uppercase tracking-[0.16em] text-ink-2">当前档位</p>
-          <p class="mt-1.5 text-lg font-semibold tabular-nums text-ink-1 sm:text-xl">{{ depositTierText }}</p>
-        </article>
-        <article class="info-tile !p-3 sm:!p-4">
-          <p class="text-xs uppercase tracking-[0.16em] text-ink-2">可用余额</p>
-          <p class="mt-1.5 text-lg font-semibold tabular-nums text-ink-1 sm:text-xl">{{ formatPrice(depositOverview?.available_balance) }}</p>
-        </article>
-      </div>
-
-      <p class="mt-4 text-sm text-ink-2">
-        当前档位权益：接单等待 <span class="font-semibold text-ink-1">{{ depositWaitText }}</span>
-        · 接单免冻结赔付金 <span class="font-semibold text-ink-1">{{ depositOverview?.exempt_compensation ? '是' : '否' }}</span>
-        · 结账时效 <span class="font-semibold text-ink-1">{{ depositSettleText }}</span>
-      </p>
-
-      <div v-if="depositMessage.text" class="mt-4" :class="messageClass(depositMessage.type)">
-        {{ depositMessage.text }}
-      </div>
-
-      <div class="mt-4 grid max-w-3xl gap-4 sm:grid-cols-2">
-        <form v-if="depositOverview?.enabled" class="grid content-start gap-3" @submit.prevent="submitDepositTransfer">
-          <div>
-            <label class="label" for="deposit-amount">转入保证金（元）</label>
-            <input
-              id="deposit-amount"
-              v-model="depositForm.amount"
-              type="number"
-              min="0.01"
-              step="0.01"
-              class="input min-h-[44px]"
-              :class="{ 'input-error': depositError }"
-              placeholder="例如 100"
-            />
-            <p v-if="depositError" class="mt-2 text-xs text-danger">{{ depositError }}</p>
-            <p class="helper-text">从可用余额转入，转入后即冻结。</p>
-          </div>
-          <button
-            class="btn-primary min-h-[44px]"
-            :disabled="submittingDeposit || walletStore.depositSubmitting"
-          >
-            {{ submittingDeposit ? '转入中...' : '转入保证金' }}
-          </button>
-        </form>
-        <p v-else class="text-sm text-ink-3">保证金功能未开启，暂时不能缴纳。</p>
-
-        <form v-if="hasDepositBalance" class="grid content-start gap-3" @submit.prevent="submitDepositReturn">
-          <div>
-            <label class="label" for="deposit-return-amount">转回余额（元）</label>
-            <input
-              id="deposit-return-amount"
-              v-model="depositReturnForm.amount"
-              type="number"
-              min="0.01"
-              step="0.01"
-              class="input min-h-[44px]"
-              :class="{ 'input-error': depositReturnError }"
-              :disabled="!depositOverview?.can_return"
-              placeholder="例如 100"
-            />
-            <p v-if="depositReturnError" class="mt-2 text-xs text-danger">{{ depositReturnError }}</p>
-            <p v-if="!depositOverview?.can_return && depositOverview?.return_block_reason" class="mt-2 text-xs text-warning">
-              {{ depositOverview.return_block_reason }}
-            </p>
-            <p v-else class="helper-text">
-              转回后保证金减少，档位权益会随之变化。最后一单完结后冷却
-              {{ depositOverview?.return_cooldown_days || 7 }} 天即可转回。
-            </p>
-          </div>
-          <button
-            class="btn-secondary min-h-[44px]"
-            :disabled="!depositOverview?.can_return || submittingDepositReturn || walletStore.depositSubmitting"
-          >
-            {{ submittingDepositReturn ? '转回中...' : '转回余额' }}
-          </button>
-        </form>
-      </div>
-    </section>
-
-
+    </teleport>
 
     <!-- 充值弹窗：点「充值」按钮后在这里填写金额与支付方式 -->
     <teleport to="body">
