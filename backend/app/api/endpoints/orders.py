@@ -148,14 +148,18 @@ def _human_verify_invalid() -> HTTPException:
     )
 
 
-def _human_verify_unavailable() -> HTTPException:
-    """厂商接口不可用：熔断已打开，前端应改走本站图形码重试。"""
+def _human_verify_unavailable_error() -> HTTPException:
+    """厂商核验接口不可用（超时/5xx/密钥未配）。
+
+    2026-12-18 老板定稿：后台选「第三方」档时**不自动降级**到图形码或放行——
+    否则等于给脚本留绕过通道。提示用户稍后重试；是否切回图形码由管理员在
+    后台「接单验证方式」手动切换。
+    """
     return HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail={
             "code": "human_verify_unavailable",
-            "message": "验证服务暂不可用，已切换为图形验证码，请重试",
-            "fallback": human_verify_service.MODE_SELF_HOSTED,
+            "message": "人机验证服务暂不可用，请稍后重试",
         },
     )
 
@@ -1522,9 +1526,10 @@ async def accept_order(
             ticket, remote_ip=client_ip_from_request(request)
         )
         if hv_result.unavailable:
-            # 厂商超时/5xx/未配置：熔断已打开，本次提示前端改走图形码重试；
-            # 下一次请求 effective mode 会自动降级为 SELF_HOSTED。
-            raise _human_verify_unavailable()
+            # 厂商超时/5xx/未配置：不自动降级（2026-12-18 老板定稿）——后台选第三方
+            # 档就必须经过第三方验证，否则等于给脚本留绕过通道。提示用户重试，
+            # 是否切回图形码由管理员在后台手动切换。
+            raise _human_verify_unavailable_error()
         if not hv_result.success:
             raise _human_verify_invalid()
     elif not designated_only and accept_mode == human_verify_service.MODE_SELF_HOSTED:

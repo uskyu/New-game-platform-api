@@ -142,8 +142,6 @@ class Settings(BaseSettings):
     # 是 127.0.0.1、厂商看到的是公网 IP，必然失败；线上移动网络换 IP 也可能
     # 误伤正常打手。票据本身一次性 + 已绑定登录用户与订单，故默认不传。
     HUMAN_VERIFY_SEND_REMOTE_IP: bool = False
-    # 厂商接口超时/不可用时，熔断自动回退到图形码的时长（秒）。
-    HUMAN_VERIFY_FALLBACK_SECONDS: int = 60
 
     @property
     def human_verify_configured(self) -> bool:

@@ -14,9 +14,9 @@
   ticket 或 app_secret（连前缀也不打）。
 - **票据一次性**：厂商声明票据 2 分钟内只能核验一次；本服务额外在进程内记录
   已消费票据（SHA256），并发双提交时第二笔直接拒绝，不依赖厂商行为。
-- **熔断回退**：厂商超时/5xx/鉴权失败时打开熔断，``effective_accept_captcha_mode``
-  会在冷却期内把「第三方」降级为「本站图形码」，保证抢单不被厂商故障堵死；
-  冷却结束后自动恢复第三方（见 settings.HUMAN_VERIFY_FALLBACK_SECONDS）。
+- **不自动降级**（2026-12-18 老板定稿）：后台选了「第三方」档，所有接单都必须
+  过第三方验证；厂商超时/5xx 只返回「不可用」让用户稍后重试，绝不自动切图形码
+  或放行——否则等于给脚本留了绕过通道。是否切回图形码由管理员在后台手动决定。
 """
 
 from __future__ import annotations
@@ -42,8 +42,6 @@ _OK_CODE = 69300
 # 进程内已消费票据的保留时长（厂商票据 TTL 120s，留一点余量）
 _CONSUMED_TTL_SECONDS = 180.0
 
-# 熔断截止时间（epoch 秒）；0 = 关闭
-_circuit_open_until: float = 0.0
 # ticket SHA256 -> 过期时间
 _consumed: dict[str, float] = {}
 
@@ -71,51 +69,24 @@ def normalize_mode(value: str | None, *, legacy_enabled: bool = False) -> str:
     return MODE_SELF_HOSTED if legacy_enabled else MODE_NONE
 
 
-def circuit_open() -> bool:
-    return time.time() < _circuit_open_until
-
-
-def reset_circuit() -> None:
-    """仅供测试/运维复位熔断。"""
-    global _circuit_open_until
-    _circuit_open_until = 0.0
-
-
-def _open_circuit(reason: str) -> None:
-    global _circuit_open_until
-    cooldown = max(5, int(settings.HUMAN_VERIFY_FALLBACK_SECONDS or 60))
-    _circuit_open_until = time.time() + cooldown
-    logger.warning(
-        "human_verify circuit OPEN for %ss: %s", cooldown, reason
-    )
-
-
 def effective_accept_captcha_mode(setting) -> str:
-    """接单实际生效的验证方式（含配置缺失与熔断降级）。
+    """接单实际生效的验证方式（后台三档；不做任何自动降级/熔断）。
 
-    ``THIRD_PARTY`` 只有在密钥已配置且熔断未打开时才真正生效；否则降级为
-    ``SELF_HOSTED``（本站图形码始终可用），避免后台选了第三方但服务器没配
-    密钥时把接单彻底锁死。
+    兼容旧数据：只写了布尔（mode 仍是默认 NONE）时按布尔推断。
     """
     mode = normalize_mode(
         getattr(setting, "accept_captcha_mode", None),
         legacy_enabled=bool(getattr(setting, "accept_captcha_enabled", False)),
     )
-    # 兼容：旧版本只写布尔（mode 仍是默认 NONE）时，以布尔为准。
-    # 后台新代码保存三档会同步布尔，不会产生冲突。
     if mode == MODE_NONE and bool(getattr(setting, "accept_captcha_enabled", False)):
         mode = MODE_SELF_HOSTED
-    if mode != MODE_THIRD_PARTY:
-        return mode
-    if not settings.human_verify_configured:
+    if mode == MODE_THIRD_PARTY and not settings.human_verify_configured:
+        # 后台开了第三方但服务器没配密钥：不能放行、也不擅自切图形码，
+        # 每次核验会返回 not_configured，前端提示「验证服务暂不可用，请稍后重试」。
         logger.warning(
-            "accept_captcha_mode=THIRD_PARTY but HUMAN_VERIFY_APP_ID/SECRET missing; "
-            "falling back to SELF_HOSTED"
+            "accept_captcha_mode=THIRD_PARTY but HUMAN_VERIFY_APP_ID/SECRET missing"
         )
-        return MODE_SELF_HOSTED
-    if circuit_open():
-        return MODE_SELF_HOSTED
-    return MODE_THIRD_PARTY
+    return mode
 
 
 def _ticket_key(ticket: str) -> str:
@@ -176,19 +147,19 @@ async def verify_human_ticket(
         ) as client:
             response = await client.post(url, json=body)
     except (httpx.TimeoutException, httpx.TransportError) as exc:
-        _open_circuit(f"network {type(exc).__name__}")
+        logger.warning("human_verify network error: %s", type(exc).__name__)
         return _reject("vendor_unavailable", "验证服务暂不可用", unavailable=True)
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
 
     if response.status_code != 200:
-        _open_circuit(f"http {response.status_code}")
+        logger.warning("human_verify http %s", response.status_code)
         return _reject("vendor_unavailable", "验证服务暂不可用", unavailable=True)
 
     try:
         payload = response.json()
     except ValueError:
-        _open_circuit("invalid json")
+        logger.warning("human_verify invalid json")
         return _reject("vendor_unavailable", "验证服务返回异常", unavailable=True)
 
     code = payload.get("code")

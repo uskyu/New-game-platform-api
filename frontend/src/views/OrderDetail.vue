@@ -24,7 +24,7 @@ import api from '@/utils/api'
 import { formatDateTime, formatDueCountdown, formatFeeRate, formatMoneyFixed, formatOrderPrice, formatPayoutDelay, formatPrice, formatSettlementDelay, formatShortDate, getAcceptWaitMeta, payoutDelayInfo, serverNow } from '@/utils/display'
 import { CANCEL_PENDING_CLAIM_META, getClaimSettlementMeta, getOrderStatusBadgeClass, getOrderStatusLabel, getOrderStatusMeta, getHumanStatusLabel, getHumanStatusSubtitle } from '@/utils/order'
 import { measureOrderFlowStage } from '@/utils/orderFlowTiming'
-import { requestHumanVerifyTicket } from '@/utils/humanVerify'
+import { preloadHumanVerify, requestHumanVerifyTicket } from '@/utils/humanVerify'
 
 const props = defineProps({
   id: {
@@ -1053,19 +1053,12 @@ async function handleConfirmClaim() {
         await prepareBoosterTagBeforeClaim(true)
         return
       }
-      // 第三方验证服务不可用：服务端已打开熔断并降级为本站图形码。
-      // 重新走一遍接单入口（会静默刷新详情拿到 SELF_HOSTED 标记并拉图形码），
-      // 不让用户对着一个注定失败的按钮干等。
+      // 第三方验证服务不可用（超时/5xx/密钥未配）：**不自动降级**（老板 2026-12-18
+      // 定稿）。后台选了第三方档，所有接单都必须过第三方验证；这里只提示重试，
+      // 是否切回图形码由管理员在后台手动切换。票据已被厂商侧消费，需重新过题。
       if (result.detail?.code === 'human_verify_unavailable') {
-        clearClaimCaptcha()
-        // openClaimModal 会拦 actionLoading；先释放再重新走入口
-        actionLoading.value = false
-        await openClaimModal()
-        if (showClaimModal.value) {
-          errorMessage.value = '验证服务暂不可用，已切换为图形验证码，请重新输入'
-        } else {
-          errorMessage.value = result.error || '验证服务暂不可用，请稍后重试'
-        }
+        errorMessage.value = result.error || '人机验证服务暂不可用，请稍后重试'
+        showClaimFailModal.value = true
         return
       }
       // 验证码无论因何失败都已被服务端消费（校验成功后才可能落到其他
@@ -1752,6 +1745,11 @@ async function loadDetail(orderId) {
     ])
     if (loadSeq !== detailLoadSeq || String(props.id) !== String(orderId)) {
       return
+    }
+    // 第三方人机验证档：详情加载完就预加载 hv.js（337KB），避免用户点
+    // 「接手订单」时才去厂商 CDN 拉、抢单高峰并发卡住（2026-12-18 事故）。
+    if (claimHumanVerifyRequired.value) {
+      preloadHumanVerify()
     }
     // 报名名单就绪后再拉协商记录：myClaim 的回退来源此时才可用
     await loadCancelRequests(orderId, loadSeq)

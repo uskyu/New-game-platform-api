@@ -18,7 +18,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 
@@ -29,14 +28,6 @@ from app.services import captcha_service, human_verify_service, rate_limit_servi
 from tests.conftest import auth_header
 
 
-@pytest.fixture(autouse=True)
-def _reset_human_verify_circuit():
-    """熔断是模块级状态，用例间必须复位，避免互相污染。"""
-    human_verify_service.reset_circuit()
-    yield
-    human_verify_service.reset_circuit()
-
-
 def _patch_human_verify_configured(monkeypatch, configured: bool = True) -> None:
     """替换模块级 settings：只保留三档判定需要的两个字段。"""
     monkeypatch.setattr(
@@ -44,7 +35,6 @@ def _patch_human_verify_configured(monkeypatch, configured: bool = True) -> None
         "settings",
         SimpleNamespace(
             human_verify_configured=configured,
-            HUMAN_VERIFY_FALLBACK_SECONDS=60,
             HUMAN_VERIFY_BASE_URL="https://example.invalid",
             HUMAN_VERIFY_APP_ID="test-app",
             HUMAN_VERIFY_TIMEOUT_SECONDS=5,
@@ -672,16 +662,18 @@ async def test_third_party_success_accepts_order(
     assert body["status"] == "LOCKED"
 
 
-async def test_third_party_unavailable_falls_back_to_graph_captcha(
+async def test_third_party_unavailable_does_not_fall_back(
     client: AsyncClient, admin_user: dict, booster_user: dict, db_session, monkeypatch
 ):
-    """厂商不可用：熔断打开，下一次请求自动降级为本站图形码并可正常接单。"""
+    """厂商不可用：不降级、不放行（2026-12-18 老板定稿）。
+
+    后台选「第三方」档时所有接单都必须过第三方验证；厂商超时/5xx 只返回
+    503 human_verify_unavailable 让用户重试，是否切图形码由管理员后台决定。
+    """
     _patch_human_verify_configured(monkeypatch)
     await _set_accept_captcha_mode(db_session, "THIRD_PARTY")
 
     async def _fake_unavailable(ticket, *, remote_ip=None):
-        # 与生产实现一致：不可用时打开熔断
-        human_verify_service._open_circuit("test vendor down")
         return human_verify_service.HumanVerifyResult(
             success=False, unavailable=True, error="vendor_unavailable"
         )
@@ -694,38 +686,31 @@ async def test_third_party_unavailable_falls_back_to_graph_captcha(
     first = await _accept(
         client, order["id"], booster_user, json={"human_ticket": "any-ticket"}
     )
-    assert first.status_code == 400
+    assert first.status_code == 503
     assert first.json()["detail"]["code"] == "human_verify_unavailable"
+    assert "已切换" not in first.json()["detail"]["message"]
 
-    # 熔断生效：详情与取码接口都切回本站图形码
+    # 不降级：详情仍是 THIRD_PARTY，取码接口仍拒绝
     detail = await client.get(
         f"/orders/{order['id']}", headers=auth_header(booster_user)
     )
-    assert detail.json()["accept_captcha_mode"] == "SELF_HOSTED"
-    assert detail.json()["accept_captcha_required"] is True
-    assert detail.json()["accept_human_verify_required"] is False
-
+    assert detail.json()["accept_captcha_mode"] == "THIRD_PARTY"
+    assert detail.json()["accept_human_verify_required"] is True
     cap = await client.get(
         f"/orders/accept-captcha?order_id={order['id']}",
         headers=auth_header(booster_user),
     )
-    assert cap.status_code == 200, cap.text
-    captcha_id = cap.json()["captcha_id"]
-    code = captcha_service._store[captcha_id][0]
-
-    second = await _accept(
-        client,
-        order["id"],
-        booster_user,
-        json={"captcha_id": captcha_id, "captcha_code": code},
-    )
-    assert second.status_code == 200, second.text
+    assert cap.status_code == 400
 
 
-async def test_third_party_unconfigured_falls_back_to_graph_captcha(
+async def test_third_party_unconfigured_still_requires_third_party(
     client: AsyncClient, admin_user: dict, booster_user: dict, db_session, monkeypatch
 ):
-    """后台选了第三方但服务器没配密钥：生效档自动降级为本站图形码。"""
+    """后台选了第三方但服务器没配密钥：仍然是第三方档，不自动切图形码。
+
+    没配密钥时核验会返回 not_configured -> unavailable -> 503 让用户稍后重试；
+    管理员在后台切回图形码才降级（2026-12-18 老板定稿）。
+    """
     _patch_human_verify_configured(monkeypatch, configured=False)
     await _set_accept_captcha_mode(db_session, "THIRD_PARTY")
     order = await _create_order(client, admin_user)
@@ -733,10 +718,12 @@ async def test_third_party_unconfigured_falls_back_to_graph_captcha(
     detail = await client.get(
         f"/orders/{order['id']}", headers=auth_header(booster_user)
     )
-    assert detail.json()["accept_captcha_mode"] == "SELF_HOSTED"
-    assert detail.json()["accept_captcha_required"] is True
+    assert detail.json()["accept_captcha_mode"] == "THIRD_PARTY"
+    assert detail.json()["accept_captcha_required"] is False
+    assert detail.json()["accept_human_verify_required"] is True
 
-    # 无 ticket 不会落到 human_verify_required，而是按图形码缺失拒绝
-    resp = await _accept(client, order["id"], booster_user)
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "captcha_invalid"
+    resp = await _accept(
+        client, order["id"], booster_user, json={"human_ticket": "any-ticket"}
+    )
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "human_verify_unavailable"

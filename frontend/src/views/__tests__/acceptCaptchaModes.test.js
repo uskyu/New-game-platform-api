@@ -53,6 +53,13 @@ describe('接单验证三档契约', () => {
     expect(orderDetail).toContain('accept_human_verify_required')
     expect(orderDetail).toContain('accept_captcha_required')
     expect(orderDetail).toContain('requestHumanVerifyTicket')
+    // 2026-12-18 事故修复：详情页加载后就预加载 hv.js，且脚本加载有超时
+    expect(orderDetail).toContain('preloadHumanVerify()')
+    expect(humanVerifyUtil).toContain('SCRIPT_LOAD_TIMEOUT_MS')
+    expect(humanVerifyUtil).toContain('sdk_timeout')
+    // 不自动降级为图形码：后台开着第三方档就必须过第三方验证
+    expect(orderDetail).not.toContain("已切换为图形验证码")
+    expect(orderDetail).toContain('人机验证服务暂不可用，请稍后重试')
     // 第三方档提交只带 human_ticket，不发图形码字段
     expect(orderDetail).toContain('{ human_ticket: humanTicket }')
     expect(orderDetail).toContain("result.detail?.code === 'human_verify_unavailable'")
@@ -72,6 +79,6 @@ describe('接单验证三档契约', () => {
     expect(orderSchema).toContain('human_ticket')
     expect(orderSchema).toContain('accept_human_verify_required')
     expect(acceptCaptchaTests).toContain('test_designated_order_skips_accept_captcha')
-    expect(acceptCaptchaTests).toContain('test_third_party_unavailable_falls_back_to_graph_captcha')
+    expect(acceptCaptchaTests).toContain('test_third_party_unavailable_does_not_fall_back')
   })
 })
