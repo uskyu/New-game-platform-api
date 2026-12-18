@@ -909,6 +909,14 @@ async function openClaimModal() {
     showClaimFailModal.value = true
     return
   }
+  // 第三方人机验证档：点「接手订单」直接进入验证流程，不再多弹一个
+  // 「确认接手」弹窗（老板 2026-12-18 反馈：多这一步纯属多余）。
+  // 验证通过后由 handleConfirmClaim 自动提交；失败走统一失败弹窗。
+  if (claimHumanVerifyRequired.value) {
+    await handleConfirmClaim()
+    return
+  }
+
   showClaimModal.value = true
   // 预检拿到的最新快照决定本单是否需要接单验证码；拉取失败时弹窗内
   // 展示「点击重试」，确认按钮保持禁用，不会带着空验证码提交。

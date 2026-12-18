@@ -161,7 +161,12 @@ async def verify_human_ticket(
         "app_secret": settings.HUMAN_VERIFY_APP_SECRET.get_secret_value().strip(),
         "ticket": ticket.strip(),
     }
-    if remote_ip:
+    # remote_ip 是可选项，且厂商会严格比对（不一致返回 ip-mismatch）。
+    # 本地调试：浏览器在 127.0.0.1、厂商看到的是公网 IP，必然不匹配；
+    # 线上：移动网络在出题与提交之间换 IP 也会误伤正常打手。
+    # 票据本身一次性 + 已绑定登录用户与订单，默认不传；确有需要再用 env 打开。
+    send_remote_ip = bool(getattr(settings, "HUMAN_VERIFY_SEND_REMOTE_IP", False))
+    if remote_ip and send_remote_ip:
         body["remote_ip"] = remote_ip
 
     started = time.monotonic()

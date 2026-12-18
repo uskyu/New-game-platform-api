@@ -137,6 +137,11 @@ class Settings(BaseSettings):
     # 可选：票据 hostname 必须等于该值（如 gdx.qyqyqy.cn）。留空=不校验，
     # 本地 127.0.0.1 调试不会被误拦；生产建议填写。
     HUMAN_VERIFY_EXPECTED_HOSTNAME: str = ""
+    # 是否把访客真实 IP 随核验请求发给厂商（默认关闭）。
+    # 厂商会做严格比对，不一致直接返回 ip-mismatch：本地调试时浏览器看到的
+    # 是 127.0.0.1、厂商看到的是公网 IP，必然失败；线上移动网络换 IP 也可能
+    # 误伤正常打手。票据本身一次性 + 已绑定登录用户与订单，故默认不传。
+    HUMAN_VERIFY_SEND_REMOTE_IP: bool = False
     # 厂商接口超时/不可用时，熔断自动回退到图形码的时长（秒）。
     HUMAN_VERIFY_FALLBACK_SECONDS: int = 60
 
