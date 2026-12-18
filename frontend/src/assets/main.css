@@ -1192,6 +1192,13 @@
     @apply space-y-3 py-4 sm:py-5;
   }
 
+  /* 管理台主内容区放宽：原 1280px 容器在 1440+ 屏上右侧留大片空白，
+     用户表格因此只能挤在 1000px 内（2026-12-18 老板反馈）。
+     只在 lg+ 放宽到 1600px，小屏保持原样。 */
+  @media (min-width: 1024px) {
+    .admin-shell { max-width: 1600px; }
+  }
+
   /* 顶部条：一行装下标题 + 三个统计 + 刷新，不再是占满整行的大白卡。 */
   .admin-overview {
     @apply flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-tile border px-3 py-2;

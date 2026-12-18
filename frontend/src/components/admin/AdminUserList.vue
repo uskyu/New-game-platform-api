@@ -613,7 +613,7 @@ onMounted(async () => {
       <template v-else>
         <!-- 桌面（sm+）：数据表 -->
         <div class="mt-5 hidden overflow-x-auto sm:block">
-          <table class="data-table hidden !min-w-[1060px] sm:table">
+          <table class="data-table admin-users-table hidden !min-w-0 sm:table">
             <thead>
               <tr>
                 <th class="w-10">
@@ -1234,6 +1234,23 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 用户表：面板宽度有限，禁止撑出横向滚动（2026-12-18）。
+   昵称/邮箱列允许收缩并省略，金额列单行不换行。 */
+.admin-users-table th,
+.admin-users-table td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.admin-users-table td:nth-child(3) {
+  max-width: 220px;
+}
+.admin-users-table td:nth-child(3) p {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 头像圈字：表格与移动卡片共用 */
 .user-avatar {
   display: flex;

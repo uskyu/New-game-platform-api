@@ -71,7 +71,7 @@ describe('钱包页紧凑记录区', () => {
 
   it('充值、结算与保证金功能仍保留', () => {
     expect(walletSource).toContain('提交申请')
-    expect(walletSource).toContain('交付结算中的订单')
+    expect(walletSource).toContain('交易中订单')
     // 保证金管理：顶部摘要卡 + 弹层（转入/转回仍在）
     expect(walletSource).toContain('保证金管理')
     expect(walletSource).toContain('openDepositModal')

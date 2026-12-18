@@ -239,12 +239,16 @@ async def test_transfer_out_rejects_more_than_deposit(
     assert "保证金余额不足" in resp.json()["detail"]
 
 
-async def test_admin_cannot_use_deposit(
+async def test_admin_can_view_own_deposit(
     client: AsyncClient, admin_user: dict
 ):
+    """管理员同样可以查看自己的保证金（2026-12-18 老板账号是 ADMIN 且有保证金）。"""
     await _enable_deposit(client, admin_user)
     resp = await client.get(MY_DEPOSIT, headers=auth_header(admin_user))
-    assert resp.status_code == 403
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "deposit_balance" in body
+    assert "tiers" in body
 
 
 # ---------------------------------------------------------------------------

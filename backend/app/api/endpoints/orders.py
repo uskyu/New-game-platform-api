@@ -352,6 +352,10 @@ CANCEL_PENDING_FILTER = "CANCELLING"
 # 售后结案后自动不再命中，无需额外状态字段；与 CANCELLING 同一手法（伪值筛选）。
 AFTER_SALE_FILTER = "AFTER_SALE"
 
+# 「交易中订单」筛选值：名额处于 CLAIMED（进行中）或 DELIVERED（待审核/待结算）。
+# 钱包页「账户与订单」卡片的第一个页签用它把进行中和待结算单合并展示（2026-12-18）。
+ACTIVE_CLAIM_FILTER = "ACTIVE"
+
 
 def _resolve_order_status_filter(
     value: str | None,
@@ -379,16 +383,22 @@ def _resolve_order_status_filter(
 
 def _resolve_claim_status_filter(
     value: str | None,
-) -> tuple[ClaimLifecycleStatus | None, bool, bool]:
-    """名额状态筛选解析：CANCELLING=该名额有取消协商挂起，AFTER_SALE=售后中，其余按枚举校验。"""
+) -> tuple[ClaimLifecycleStatus | None, bool, bool, bool]:
+    """名额状态筛选解析：CANCELLING=取消协商挂起，AFTER_SALE=售后中，ACTIVE=交易中
+    （进行中 + 待审核/待结算），其余按枚举校验。
+
+    返回四元组：(名额状态, 仅取消协商挂起, 仅售后中, 仅交易中)。后三个伪值互斥。
+    """
     if not value:
-        return None, False, False
+        return None, False, False, False
     if value == CANCEL_PENDING_FILTER:
-        return None, True, False
+        return None, True, False, False
     if value == AFTER_SALE_FILTER:
-        return None, False, True
+        return None, False, True, False
+    if value == ACTIVE_CLAIM_FILTER:
+        return None, False, False, True
     try:
-        return ClaimLifecycleStatus(value), False, False
+        return ClaimLifecycleStatus(value), False, False, False
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1212,7 +1222,7 @@ async def list_my_claims(
         str | None,
         Query(
             alias="status",
-            description="按名额状态筛选：CLAIMED/DELIVERED/SETTLED/CANCELLED；CANCELLING=该名额有取消协商挂起（申请取消中）；AFTER_SALE=售后中（该名额所属订单存在进行中的售后申请）",
+            description="按名额状态筛选：CLAIMED/DELIVERED/SETTLED/CANCELLED；CANCELLING=该名额有取消协商挂起（申请取消中）；AFTER_SALE=售后中（该名额所属订单存在进行中的售后申请）；ACTIVE=交易中（CLAIMED+DELIVERED）",
         ),
     ] = None,
     page: Annotated[
@@ -1238,7 +1248,7 @@ async def list_my_claims(
     """
     List the current user's claims (我的报名) with the parent order summary.
 
-    - Non-admin accounts only (admins do not claim orders)
+    - Each caller only sees their own claims (admins included)
     - Ordered by claim id descending (newest first)
     - Each item carries the claim lifecycle fields plus an ``order`` summary
     - ``q`` accepts the parent order ID as the canonical number and also the
@@ -1246,16 +1256,13 @@ async def list_my_claims(
     - ``boss_contact`` filters own claims by the boss contact ID (partial
       match); safe because the list only contains the caller's own claims
     """
-    if current_user.role == UserRole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="管理员不参与报名，无法查看报名记录",
-        )
-
     order_service = get_order_service(db)
-    resolved_claim_status, cancel_pending_only, after_sale_only = (
-        _resolve_claim_status_filter(status_filter)
-    )
+    (
+        resolved_claim_status,
+        cancel_pending_only,
+        after_sale_only,
+        active_only,
+    ) = _resolve_claim_status_filter(status_filter)
     items, total = await order_service.list_my_claims(
         current_user.id,
         status_filter=resolved_claim_status,
@@ -1265,6 +1272,7 @@ async def list_my_claims(
         boss_contact=boss_contact,
         cancel_pending_only=cancel_pending_only,
         after_sale_only=after_sale_only,
+        active_only=active_only,
     )
     pages = (total + page_size - 1) // page_size if total > 0 else 0
     response = MyOrderClaimListResponse(

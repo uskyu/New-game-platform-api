@@ -45,9 +45,10 @@ const reviewLoading = computed(() => ordersStore.myClaimsLoading)
 const reviewPagination = computed(() => ordersStore.myClaimsPagination)
 
 async function fetchReviewClaims(page = 1) {
-  if (authStore.isAdmin) return
-  // 待审核/待结算共用 DELIVERED 列表；服务端分页，翻页展示全部而不是只看到前 20 条
-  await ordersStore.fetchMyClaims('DELIVERED', page, 20)
+  // 「交易中订单」= 进行中（CLAIMED）+ 待审核/待结算（DELIVERED）：
+  // 只拉 DELIVERED 会漏掉正在做的单（2026-12-18 老板反馈）。
+  // ACTIVE 是后端支持的聚合筛选值，管理员账号同样能看自己的接单记录。
+  await ordersStore.fetchMyClaims('ACTIVE', page, 20)
 }
 
 function handleReviewPage(page) {
@@ -248,8 +249,7 @@ async function submitDepositTransfer() {
 }
 
 async function fetchDepositData() {
-  // 保证金只对打手开放，管理员接口返回 403
-  if (authStore.isAdmin) return
+  // 管理员同样查看自己的保证金（老板账号是 ADMIN 且实际有保证金余额）
   await walletStore.fetchDepositOverview()
 }
 
@@ -495,12 +495,8 @@ const WALLET_PANEL_TAB_DEFS = [
   { id: 'recharges', label: '充值记录' },
   { id: 'withdrawals', label: '提现记录' },
 ]
-const walletPanelTabs = computed(() =>
-  authStore.isAdmin
-    ? WALLET_PANEL_TAB_DEFS.filter((tab) => tab.id !== 'claims')
-    : WALLET_PANEL_TAB_DEFS,
-)
-const walletPanelTab = ref(authStore.isAdmin ? 'transactions' : 'claims')
+const walletPanelTabs = computed(() => WALLET_PANEL_TAB_DEFS)
+const walletPanelTab = ref('claims')
 const walletPanelLoading = computed(() =>
   walletPanelTab.value === 'claims' ? reviewLoading.value : historyLoading.value,
 )
@@ -709,7 +705,7 @@ onUnmounted(() => {
     <!-- 保证金：顶部中等密度卡（2026-12-18 老板：移到顶部，高度约为原长卡的一半；
          余额/档位/可用余额/三项权益都在，转入转回仍在弹层，避免撑回长表单） -->
     <section
-      v-if="!authStore.isAdmin && showDepositCard"
+      v-if="showDepositCard"
       class="surface-card border-primary/30 p-3 sm:p-4"
     >
       <div class="flex items-center gap-2.5">

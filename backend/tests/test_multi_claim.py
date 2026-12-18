@@ -270,11 +270,15 @@ async def test_review_claim_validations(
     assert resp.status_code == 404
 
 
-async def test_claims_mine_is_forbidden_for_admin(
+async def test_claims_mine_allows_admin_own_claims(
     client: AsyncClient, admin_user: dict
 ):
+    """管理员可查看自己的接单记录（钱包页「交易中订单」对 ADMIN 也可见）。"""
     resp = await client.get("/orders/claims/mine", headers=auth_header(admin_user))
-    assert resp.status_code == 403
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["items"] == []
+    assert body["total"] == 0
 
 
 async def test_order_claims_endpoint_is_admin_only(

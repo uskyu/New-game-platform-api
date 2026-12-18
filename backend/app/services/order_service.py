@@ -2422,6 +2422,7 @@ class OrderService:
         boss_contact: str | None = None,
         cancel_pending_only: bool = False,
         after_sale_only: bool = False,
+        active_only: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """
         Paginated claims of one booster (我的报名), newest first.
@@ -2447,7 +2448,20 @@ class OrderService:
             booster_id,
         )
         conditions = [OrderClaim.booster_id == booster_id]
-        if cancel_pending_only:
+        if active_only:
+            # 交易中 = 进行中（CLAIMED）+ 待审核/待结算（DELIVERED），排除已取消订单
+            conditions.extend(
+                (
+                    Order.status != OrderStatus.CANCELLED,
+                    OrderClaim.status.in_(
+                        (
+                            ClaimLifecycleStatus.CLAIMED,
+                            ClaimLifecycleStatus.DELIVERED,
+                        )
+                    ),
+                )
+            )
+        elif cancel_pending_only:
             conditions.append(
                 exists(
                     select(OrderCancelRequest.id).where(

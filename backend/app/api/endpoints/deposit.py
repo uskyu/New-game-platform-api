@@ -3,7 +3,6 @@
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.deps import CurrentUser, DatabaseSession
-from app.models.user import UserRole
 from app.schemas.deposit import (
     DepositOverviewResponse,
     DepositTierResponse,
@@ -13,15 +12,6 @@ from app.services import deposit_service
 from app.services.wallet_service import get_wallet_service
 
 router = APIRouter(prefix="/wallet/deposit", tags=["保证金"])
-
-
-def _reject_admin(user) -> None:
-    """管理员不参与打手保证金体系（与提现一致）。"""
-    if user.role == UserRole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="管理员账号无需缴纳保证金",
-        )
 
 
 @router.get(
@@ -34,7 +24,6 @@ async def get_my_deposit(
     current_user: CurrentUser,
     db: DatabaseSession,
 ) -> DepositOverviewResponse:
-    _reject_admin(current_user)
 
     wallet_service = get_wallet_service(db)
     wallet = await wallet_service.get_or_create_wallet(current_user.id)
@@ -77,7 +66,6 @@ async def transfer_in_deposit(
     current_user: CurrentUser,
     db: DatabaseSession,
 ) -> dict:
-    _reject_admin(current_user)
     await deposit_service.transfer_in(db, current_user, payload.amount)
     return {"message": "保证金缴纳成功", "success": True}
 
@@ -93,6 +81,5 @@ async def transfer_out_deposit(
     current_user: CurrentUser,
     db: DatabaseSession,
 ) -> dict:
-    _reject_admin(current_user)
     await deposit_service.transfer_out(db, current_user, payload.amount)
     return {"message": "保证金已转回余额", "success": True}
