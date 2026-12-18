@@ -1053,19 +1053,20 @@ async function handleConfirmClaim() {
         await prepareBoosterTagBeforeClaim(true)
         return
       }
-      // 第三方验证服务不可用（超时/5xx/密钥未配）：**不自动降级**（老板 2026-12-18
-      // 定稿）。后台选了第三方档，所有接单都必须过第三方验证；这里只提示重试，
-      // 是否切回图形码由管理员在后台手动切换。票据已被厂商侧消费，需重新过题。
-      if (result.detail?.code === 'human_verify_unavailable') {
-        errorMessage.value = result.error || '人机验证服务暂不可用，请稍后重试'
-        showClaimFailModal.value = true
-        return
-      }
       // 验证码无论因何失败都已被服务端消费（校验成功后才可能落到其他
       // 业务错误），必须换一张；错误码/业务提示仍按原分支展示。
       if (claimCaptchaRequired.value) {
         claimCaptchaCode.value = ''
         refreshAcceptCaptcha()
+      }
+      // 第三方验证服务不可用（超时/5xx/密钥未配）：**不自动降级**（老板 2026-12-18
+      // 定稿）。后台选了第三方档，所有接单都必须过第三方验证；这里只提示重试，
+      // 是否切回图形码由管理员在后台手动切换。票据已被厂商侧消费，需重新过题。
+      // 放在 booster_tag_required 分支之后：该分支的契约切片不允许出现通用失败弹窗。
+      if (result.detail?.code === 'human_verify_unavailable') {
+        errorMessage.value = result.error || '人机验证服务暂不可用，请稍后重试'
+        showClaimFailModal.value = true
+        return
       }
       errorMessage.value = result.error || '接单失败，请稍后重试'
       const dailyLimit = parseDailyLimitInfo(result.detail)
