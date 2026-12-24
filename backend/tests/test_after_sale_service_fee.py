@@ -20,6 +20,7 @@ from app.models.order_after_sale import AfterSaleStatus, OrderAfterSale
 from app.models.platform_income import PlatformIncome
 from app.models.wallet import Wallet, WalletTransaction, WalletTransactionType
 from app.services import platform_income_service
+from tests.after_sale_proof import upload_proof
 from tests.conftest import auth_header
 
 
@@ -114,7 +115,7 @@ async def _create_after_sale(
         json={
             "reason": "打手未按约定时间完成，要求返还部分费用",
             "amount": amount,
-            "images": [],
+            "images": [await upload_proof(client, publisher, order_id)],
         },
         headers=auth_header(publisher),
     )

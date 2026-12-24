@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import AfterSaleProofSetting from '@/components/admin/AfterSaleProofSetting.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   useAfterSalesStore,
@@ -1799,6 +1800,8 @@ onMounted(async () => {
           <button class="btn-secondary !px-4 !py-2" @click="fetchAfterSales(1)">筛选</button>
         </div>
       </div>
+
+      <AfterSaleProofSetting v-if="isAdmin" />
 
       <div v-if="afterSalesStore.adminAfterSalesLoading" class="mt-6 space-y-3" aria-busy="true">
         <div v-for="n in 4" :key="`as-skeleton-${n}`" class="skeleton h-36 !rounded-card"></div>

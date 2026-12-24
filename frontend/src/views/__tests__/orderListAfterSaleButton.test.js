@@ -136,7 +136,17 @@ describe('售后申请页（AfterSaleApplyView）', () => {
     expect(applySource).toMatch(/单张不能超过 10MB/)
     // 上传期间禁用提交
     expect(applySource).toMatch(/&& !uploading\.value/)
-    expect(applySource).toMatch(/:disabled="uploading \|\| images\.length >= MAX_FILES"/)
+    expect(applySource).toContain('v-if="images.length < MAX_FILES"')
+    expect(applySource).toContain(':disabled="uploading || submitting || submitted"')
+  })
+
+  it('requires a successful upload when the proof switch is enabled', () => {
+    expect(applySource).toContain('site.settings.after_sale_proof_required !== false')
+    expect(applySource).toContain('proofRequired.value && images.value.length === 0')
+    expect(applySource).toContain('&& !proofMissing.value')
+    expect(applySource).toContain('if (proofMissing.value)')
+    expect(applySource).toContain('!result.success || !result.data?.url?.trim()')
+    expect(adminSource).toContain('<AfterSaleProofSetting v-if="isAdmin"')
   })
 
   it('supports deleting uploaded vouchers', () => {

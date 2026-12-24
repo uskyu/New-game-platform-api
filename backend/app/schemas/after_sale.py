@@ -30,7 +30,7 @@ class CreateAfterSaleRequest(BaseModel):
     images: list[str] = Field(
         default_factory=list,
         max_length=9,
-        description="凭证图片 URL（最多 9 张，须为本人上传目录下的路径）",
+        description="凭证图片 URL（默认至少 1 张，最多 9 张，须由本人上传）",
     )
 
     @field_validator("reason")

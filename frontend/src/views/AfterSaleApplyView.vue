@@ -1,13 +1,14 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { useSiteStore } from '@/stores/site'
 import { useOrdersStore } from '@/stores/orders'
 import { useAfterSalesStore } from '@/stores/afterSales'
 import { compressImageFile } from '@/utils/imageCompress'
 import { formatOrderPrice, formatPrice } from '@/utils/display'
 
-// 售后凭证规则：选填，最多 9 张，仅 JPG / PNG，单张 ≤10MB（超过 2MB 自动压缩）
+// 售后凭证规则：默认必填，最多 9 张，仅 JPG / PNG，单张 ≤10MB（超过 2MB 自动压缩）
 const MAX_FILES = 9
 const MAX_SIZE = 10 * 1024 * 1024
 const ACCEPT_TYPES = ['image/jpeg', 'image/png']
@@ -16,6 +17,8 @@ const REASON_MAX = 500
 
 const route = useRoute()
 const router = useRouter()
+const site = useSiteStore()
+const proofRequired = computed(() => site.settings.after_sale_proof_required !== false)
 const ordersStore = useOrdersStore()
 const afterSalesStore = useAfterSalesStore()
 
@@ -37,7 +40,8 @@ const submitting = ref(false)
 const submitError = ref('')
 const submitted = ref(false)
 
-const reasonLen = computed(() => reason.value.length)
+const proofMissing = computed(() => proofRequired.value && images.value.length === 0)
+const reasonLen = computed(() => reason.value.trim().length)
 const orderPrice = computed(() => Number(order.value?.price ?? 0))
 const amountValue = computed(() => Number(amount.value))
 const amountError = computed(() => {
@@ -52,7 +56,9 @@ const amountError = computed(() => {
 })
 const canSubmit = computed(() =>
   !submitting.value
+  && !submitted.value
   && !uploading.value
+  && !proofMissing.value
   && !loadingOrder.value
   && !orderError.value
   && reasonLen.value >= REASON_MIN
@@ -106,28 +112,30 @@ async function onPick(event) {
       // 大图先压缩再上传：手机原图直传弱网下常被网络超时掐断（见 imageCompress.js）
       const prepared = await compressImageFile(file)
       const result = await afterSalesStore.uploadAfterSaleImage(orderId, prepared)
-      if (!result.success) {
-        uploadError.value = `${file.name}: ${result.error || '上传失败，请移除后重试'}`
+      if (!result.success || !result.data?.url?.trim()) {
+        uploadError.value = `${file.name}: ${result.error || '上传失败，请重试'}`
         continue
       }
       images.value.push({
-        url: result.data?.url || '',
+        url: result.data.url,
         name: result.data?.name || prepared.name,
       })
     }
+  } catch {
+    uploadError.value = '图片处理失败，请重新选择图片'
   } finally {
     uploading.value = false
   }
 }
 
 function removeImage(index) {
-  if (uploading.value) return
+  if (uploading.value || submitting.value || submitted.value) return
   images.value.splice(index, 1)
   uploadError.value = ''
 }
 
 async function handleSubmit() {
-  if (submitting.value) return
+  if (submitting.value || submitted.value || uploading.value) return
   submitError.value = ''
 
   if (reason.value.trim().length < REASON_MIN) {
@@ -139,6 +147,10 @@ async function handleSubmit() {
     return
   }
 
+  if (proofMissing.value) {
+    submitError.value = '请至少上传 1 张售后凭证图片'
+    return
+  }
   submitting.value = true
   try {
     const result = await afterSalesStore.createAfterSale(orderId, {
@@ -147,6 +159,7 @@ async function handleSubmit() {
       images: images.value.map((item) => item.url).filter(Boolean),
     })
     if (!result.success) {
+      if (!images.value.length) await site.fetchSettings(true)
       submitError.value = result.error || '提交失败，请稍后重试'
       return
     }
@@ -162,7 +175,17 @@ async function handleSubmit() {
   }
 }
 
-onMounted(loadOrder)
+function refreshRule() {
+  if (!document.hidden) site.fetchSettings(true)
+}
+
+watch([proofRequired, () => images.value.length], () => { submitError.value = '' })
+onMounted(() => {
+  loadOrder()
+  refreshRule()
+  document.addEventListener('visibilitychange', refreshRule)
+})
+onUnmounted(() => document.removeEventListener('visibilitychange', refreshRule))
 </script>
 
 <template>
@@ -216,23 +239,36 @@ onMounted(loadOrder)
           </p>
         </div>
 
-        <!-- 售后凭证：选填，JPG/PNG，最多 9 张，单张 ≤10MB -->
         <div>
-          <label class="label" for="after-sale-images">售后凭证（选填，JPG / PNG，最多 {{ MAX_FILES }} 张，单张 ≤10MB）</label>
-          <input
-            id="after-sale-images"
-            type="file"
-            accept="image/jpeg,image/png"
-            multiple
-            class="block w-full text-sm text-ink-2 file:mr-3 file:rounded-full file:border-0 file:bg-surface-3 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-ink-1 hover:file:bg-[var(--surface-3-hover)]"
-            :disabled="uploading || images.length >= MAX_FILES"
-            @change="onPick"
-          />
-          <p class="helper-text">
-            已上传 {{ images.length }}/{{ MAX_FILES }} 张；超过 2MB 会自动压缩后上传。
-            <span v-if="uploading" class="text-primary">上传中…</span>
+          <div class="mb-2 flex items-center gap-2">
+            <label for="after-sale-images" class="text-sm font-semibold text-ink-1">售后凭证</label>
+            <span class="rounded-full px-2 py-0.5 text-xs" :class="proofRequired ? 'bg-primary-soft text-primary' : 'bg-surface-3 text-ink-2'">
+              {{ proofRequired ? '必填' : '选填' }}
+            </span>
+            <span class="ml-auto text-xs tabular-nums text-ink-2" aria-live="polite">已上传 {{ images.length }}/{{ MAX_FILES }} 张</span>
+          </div>
+          <label
+            v-if="images.length < MAX_FILES"
+            class="flex min-h-[52px] cursor-pointer items-center justify-center gap-2 rounded-tile border border-dashed border-line-2 bg-surface-2 text-sm font-medium text-primary transition-colors hover:bg-primary-soft focus-within:ring-2 focus-within:ring-primary"
+            :class="{ 'cursor-wait opacity-60': uploading || submitting || submitted }"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" class="h-5 w-5">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <circle cx="9" cy="9" r="2" />
+              <path d="m4 18 4-4 3 3 5-6 5 6"/>
+            </svg>
+            {{ uploading ? '上传中…' : images.length ? '继续添加图片' : '上传凭证图片' }}
+            <input
+              id="after-sale-images" type="file" accept="image/jpeg,image/png" multiple class="sr-only"
+              aria-describedby="proof-help" :aria-required="proofMissing" :disabled="uploading || submitting || submitted"
+              @change="onPick"
+            />
+          </label>
+          <p id="proof-help" class="mt-2 text-xs leading-5 text-ink-2" aria-live="polite">
+            <span v-if="proofMissing" class="text-primary">请至少上传 1 张。</span>
+            JPG / PNG，<span class="whitespace-nowrap">单张不超过 10 MB</span>
           </p>
-          <p v-if="uploadError" class="message-error mt-2">{{ uploadError }}</p>
+          <p v-if="uploadError" class="message-error mt-2" role="alert">{{ uploadError }}</p>
 
           <div v-if="images.length" class="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-5">
             <div
@@ -243,12 +279,12 @@ onMounted(loadOrder)
               <img :src="image.url" :alt="image.name || `售后凭证 ${index + 1}`" class="h-20 w-full object-cover" />
               <button
                 type="button"
-                class="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-xs text-white"
-                :disabled="uploading"
+                class="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-white before:absolute before:h-7 before:w-7 before:rounded-full before:bg-black/60"
+                :disabled="uploading || submitting || submitted"
                 :aria-label="`删除凭证 ${index + 1}`"
                 :title="`删除凭证 ${index + 1}`"
                 @click="removeImage(index)"
-              >×</button>
+              ><span class="relative">×</span></button>
             </div>
           </div>
         </div>
