@@ -15,6 +15,9 @@ export const useSiteStore = defineStore('site', () => {
     // null 表示未配置，前台渲染「二维码未配置」空状态。
     customer_service_qr_url: null,
     community_qr_url: null,
+    // 尚未取得真实配置时不挂载私有记录和排行榜，避免已关闭的入口闪现。
+    claim_history_enabled: false,
+    leaderboard_enabled: false,
     registration_captcha_enabled: true,
     accept_captcha_enabled: false,
     // 注册权限默认值（与后端 SiteSettingResponse 一致）：生产站默认可发单，
@@ -48,6 +51,36 @@ export const useSiteStore = defineStore('site', () => {
   })
   const loading = ref(false)
   const fetched = ref(false)
+  // WS 只更新变化的开关；慢到的全站设置请求不能覆盖管理员刚保存的值。
+  const visibilityVersions = { claim_history_enabled: 0, leaderboard_enabled: 0 }
+
+  function applyVisibility(values) {
+    for (const key of Object.keys(visibilityVersions)) {
+      if (typeof values?.[key] === 'boolean') {
+        settings.value[key] = values[key]
+        visibilityVersions[key]++
+      }
+    }
+  }
+
+  function mergeSettings(data, versions) {
+    const merged = { ...settings.value, ...data }
+    for (const key of Object.keys(visibilityVersions)) {
+      if (versions[key] !== visibilityVersions[key]) merged[key] = settings.value[key]
+    }
+    settings.value = merged
+  }
+
+  async function updateVisibility(key, enabled) {
+    try {
+      const { data } = await api.patch('/admin/site/visibility', { [key]: enabled })
+      applyVisibility({ [key]: data[key] })
+      return { success: true }
+    } catch (e) {
+      return { success: false, error: e.message || '保存失败，请重试' }
+    }
+  }
+
   // force=true 绕过已拉取缓存：站点设置可能在后台被改（验证码开关），
   // 注册页挂载时必须重新确认一次，不能沿用启动时缓存的旧值。
   async function fetchSettings(force = false) {
@@ -56,10 +89,11 @@ export const useSiteStore = defineStore('site', () => {
       configureSounds(settings.value.notification_sounds)
       return { success: true, data: settings.value }
     }
+    const versions = { ...visibilityVersions }
     loading.value = true
     try {
       const r = await api.get('/site/settings')
-      settings.value = { ...settings.value, ...(r.data || {}) }
+      mergeSettings(r.data, versions)
       // 站点设置里带通知提示音配置：交给 sound.js 合并（缺字段按默认补齐）
       configureSounds(settings.value.notification_sounds)
       fetched.value = true
@@ -69,10 +103,11 @@ export const useSiteStore = defineStore('site', () => {
     finally { loading.value = false }
   }
   async function updateSettings(payload) {
+    const versions = { ...visibilityVersions }
     loading.value = true
     try {
       const r = await api.put('/admin/site/settings', payload)
-      settings.value = { ...settings.value, ...r.data }
+      mergeSettings(r.data, versions)
       return { success: true, data: settings.value }
     } catch (e) {
       return { success: false, error: e.message || '保存失败' }
@@ -80,7 +115,7 @@ export const useSiteStore = defineStore('site', () => {
       loading.value = false
     }
   }
-  async function uploadLogo(file) { const form = new FormData(); form.append('logo', file); try { const r = await api.put('/admin/site/logo', form, { headers: { 'Content-Type': 'multipart/form-data' } }); settings.value = { ...settings.value, ...r.data }; return { success: true, data: settings.value } } catch (e) { return { success: false, error: e.message || '上传失败' } } }
+  async function uploadLogo(file) { const versions = { ...visibilityVersions }; const form = new FormData(); form.append('logo', file); try { const r = await api.put('/admin/site/logo', form, { headers: { 'Content-Type': 'multipart/form-data' } }); mergeSettings(r.data, versions); return { success: true, data: settings.value } } catch (e) { return { success: false, error: e.message || '上传失败' } } }
   async function removeLogo() { try { await api.delete('/admin/site/logo'); settings.value = { ...settings.value, site_logo_url: null, favicon_url: null }; return { success: true } } catch (e) { return { success: false, error: e.message || '删除失败' } } }
   // 客服 / 社群二维码：kind 只接受 'customer-service' | 'community'，
   // 映射到 /admin/site/<kind>-qr 的 PUT/DELETE；上传响应是整个站点设置，
@@ -93,10 +128,11 @@ export const useSiteStore = defineStore('site', () => {
     const target = QR_KINDS[kind]
     if (!target || !file) return { success: false, error: '无效的二维码类型' }
     const form = new FormData()
+    const versions = { ...visibilityVersions }
     form.append('qr', file)
     try {
       const r = await api.put(target.url, form, { headers: { 'Content-Type': 'multipart/form-data' } })
-      settings.value = { ...settings.value, ...r.data }
+      mergeSettings(r.data, versions)
       return { success: true, data: settings.value }
     } catch (e) { return { success: false, error: e.message || '上传失败' } }
   }
@@ -109,5 +145,5 @@ export const useSiteStore = defineStore('site', () => {
       return { success: true }
     } catch (e) { return { success: false, error: e.message || '删除失败' } }
   }
-  return { settings, loading, fetchSettings, updateSettings, uploadLogo, removeLogo, uploadQr, removeQr }
+  return { settings, loading, fetchSettings, updateSettings, applyVisibility, updateVisibility, uploadLogo, removeLogo, uploadQr, removeQr }
 })

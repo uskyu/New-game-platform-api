@@ -3,16 +3,19 @@
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, UploadFile
 
 from app.api.deps import DatabaseSession, get_current_admin
 from app.api.endpoints.site import get_or_create_site_setting
 from app.api.order_events import broadcast_hall_sort_changed
 from app.core.config import settings
+from app.core.post_commit import run_after_commit
 from app.models.site_setting import SiteSetting
 from app.models.user import User
-from app.schemas.site_setting import SiteSettingResponse, SiteSettingUpdate
+from app.schemas.site_setting import SiteSettingResponse, SiteSettingUpdate, SiteVisibilityUpdate
 from app.schemas.user import MessageResponse
+from app.services.connection_manager import get_connection_manager
+from app.services.feature_audit import record_change
 from app.services.file_service import save_image_upload
 from app.services.site_setting_service import invalidate_hall_sort_cache
 
@@ -28,6 +31,42 @@ def _remove_site_file(url: str | None) -> None:
         candidate.unlink(missing_ok=True)
 
 
+async def _update_visibility(
+    db: DatabaseSession, setting: SiteSetting, payload: SiteVisibilityUpdate, admin_id: int
+) -> None:
+    # 只读取白名单中的开关，兼容同时携带其他设置的完整 PUT。
+    values = payload.model_dump(include=set(SiteVisibilityUpdate.model_fields), exclude_none=True)
+    if not values:
+        return
+    await db.refresh(setting, with_for_update=True)
+    changes = {}
+    for key, after in values.items():
+        before = getattr(setting, key)
+        if before != after:
+            setattr(setting, key, after)
+            changes[key] = after
+            record_change(db, admin_id=admin_id, key=key, before=before, after=after)
+    if changes:
+        setting.updated_by = admin_id
+        await run_after_commit(
+            lambda: get_connection_manager().broadcast(
+                {"event": "site_visibility_changed", "data": changes}
+            )
+        )
+
+
+@router.patch("/visibility", response_model=SiteVisibilityUpdate, summary="单独调整打手展示开关")
+async def update_visibility(
+    payload: SiteVisibilityUpdate,
+    db: DatabaseSession,
+    current_admin: Annotated[User, Depends(get_current_admin)],
+) -> SiteVisibilityUpdate:
+    setting = await get_or_create_site_setting(db)
+    await _update_visibility(db, setting, payload, current_admin.id)
+    await db.flush()
+    return SiteVisibilityUpdate.model_validate(setting, from_attributes=True)
+
+
 @router.put("/settings", response_model=SiteSettingResponse, summary="修改站点设置")
 async def update_site_settings(
     payload: SiteSettingUpdate,
@@ -35,6 +74,7 @@ async def update_site_settings(
     current_admin: Annotated[User, Depends(get_current_admin)],
 ) -> SiteSettingResponse:
     setting = await get_or_create_site_setting(db)
+    await _update_visibility(db, setting, payload, current_admin.id)
     setting.site_name = payload.site_name
     setting.site_description = payload.site_description
     # 大厅「今日已接单」区块全站开关：仅当显式传入时才覆盖（None=不改动）

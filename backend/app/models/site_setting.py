@@ -32,6 +32,12 @@ class SiteSetting(Base):
     hall_recent_claims_enabled: Mapped[bool] = mapped_column(
         Boolean(), nullable=False, default=True, server_default="1"
     )
+    claim_history_enabled: Mapped[bool] = mapped_column(
+        Boolean(), nullable=False, default=True, server_default="1"
+    )
+    leaderboard_enabled: Mapped[bool] = mapped_column(
+        Boolean(), nullable=False, default=True, server_default="1"
+    )
     # 安全设置（2026-10-22）：两个验证码开关 + 同时在线设备上限。
     # 放在站点设置里是为了复用现有单行配置与后台页面；公开可读，前端据此
     # 决定注册页是否渲染验证码、接单弹窗是否提示设备上限。

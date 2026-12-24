@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, field_validator
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -35,7 +35,9 @@ from app.schemas.admin_users import (
     BulkPublishPermissionResponse,
 )
 from app.schemas.order import MyOrderClaimItem, MyOrderClaimListResponse
+from app.schemas.payment_password import PaymentPasswordReset, PaymentPasswordResetResponse
 from app.schemas.wallet import WalletTransactionListResponse, WalletTransactionResponse
+from app.services import payment_password_service
 from app.services.order_service import get_order_service
 from app.services.publish_permission_service import (
     auto_approve_pending_for_all_non_admin,
@@ -72,6 +74,7 @@ def _bulk_publish_values(can_publish: bool) -> dict:
 def _user_response(user: User, wallet: Wallet | None) -> AdminUserResponse:
     return AdminUserResponse(
         id=user.id,
+        payment_password_state=user.payment_password_state,
         email=user.email,
         username=user.username,
         role=user.role,
@@ -281,6 +284,18 @@ async def update_admin_user(
     return AdminUserDetailResponse(**_user_response(user, wallet).model_dump(), phone=user.phone, bio=user.bio)
 
 
+@router.post("/{user_id}/reset-payment-password", summary="核验本人身份后重置支付密码")
+async def reset_payment_password(
+    user_id: int,
+    payload: PaymentPasswordReset,
+    response: Response,
+    db: DatabaseSession,
+    current_admin: Annotated[User, Depends(get_current_admin)],
+) -> PaymentPasswordResetResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await payment_password_service.admin_reset(db, user_id, current_admin.id, payload.reason)
+
+
 @router.post("/{user_id}/reset-password", response_model=AdminUserMessageResponse)
 async def reset_admin_user_password(
     user_id: int,
@@ -288,7 +303,7 @@ async def reset_admin_user_password(
     db: DatabaseSession,
     current_admin: Annotated[User, Depends(get_current_admin)],
 ) -> AdminUserMessageResponse:
-    user = await _load_user(user_id, db)
+    user = await payment_password_service.lock_user(db, user_id)
     if user.role == UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -309,6 +324,13 @@ async def reset_admin_user_password(
         delete(UserWechatBinding).where(UserWechatBinding.user_id == user_id)
     )
     removed_wechat_binding = bool(wechat_result.rowcount)
+    if removed_wechat_binding and user.payment_password_state == "set":
+        # 登录恢复解绑原微信后，换绑的新微信不能直接作为改密凭证。
+        user.payment_change_blocked = True
+    if user.payment_password_state == "reset_required":
+        # 登录密码变更时撤销此前发放的重置码，保留待恢复状态。
+        user.payment_reset_hash = None
+        user.payment_reset_expires_at = None
     await db.flush()
     await run_after_commit(
         lambda: get_connection_manager().close_user_connections(user_id)

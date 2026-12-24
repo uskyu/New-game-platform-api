@@ -19,8 +19,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from app.api.deps import DatabaseSession, get_current_admin
+from app.core.post_commit import run_after_commit
 from app.models.user import User
+from app.services.connection_manager import get_connection_manager
+from app.services.feature_audit import record_change
 from app.schemas.withdrawal_rule import (
+    PaymentPolicy,
+    PaymentPolicyChange,
     WithdrawalRuleSettingsResponse,
     WithdrawalRuleSettingsUpdate,
 )
@@ -75,3 +80,36 @@ async def update_withdrawal_rule_settings(
         withdrawal_fee_rate=setting.withdrawal_fee_rate,
         updated_at=setting.updated_at,
     )
+
+
+@router.get("/payment-policy", summary="读取支付密码开关")
+async def get_payment_policy(
+    db: DatabaseSession,
+    current_admin: Annotated[User, Depends(get_current_admin)],
+) -> PaymentPolicy:
+    return PaymentPolicy.model_validate(await get_or_create_withdrawal_rule_setting(db))
+
+
+@router.patch("/payment-policy", summary="单独切换一项支付保护设置")
+async def change_payment_policy(
+    payload: PaymentPolicyChange,
+    db: DatabaseSession,
+    current_admin: Annotated[User, Depends(get_current_admin)],
+) -> PaymentPolicy:
+    setting = await get_or_create_withdrawal_rule_setting(db)
+    await db.refresh(setting, with_for_update=True)
+    previous = getattr(setting, payload.key)
+    if previous != payload.enabled:
+        setattr(setting, payload.key, payload.enabled)
+        setting.updated_by = current_admin.id
+        # 停用后再开启，之前的扫码确认也不能重新生效。
+        if payload.key != "admin_payment_reset_enabled":
+            setting.payment_policy_version += 1
+        record_change(
+            db, admin_id=current_admin.id, key=payload.key, before=previous, after=payload.enabled
+        )
+        await db.flush()
+        await run_after_commit(
+            lambda: get_connection_manager().broadcast({"event": "payment_policy_changed", "data": {}})
+        )
+    return PaymentPolicy.model_validate(setting)

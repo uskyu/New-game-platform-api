@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.withdrawal_rule_service import get_or_create_withdrawal_rule_setting
-from tests.conftest import auth_header
+from tests.conftest import TEST_PAYMENT_PASSWORD, auth_header, setup_test_payment_password
 
 
 async def _fund_wallet(client: AsyncClient, admin_user: dict, user_id: int, amount: str) -> None:
@@ -35,9 +35,11 @@ async def test_withdrawal_fee_snapshot_and_net_payout(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -86,9 +88,11 @@ async def test_withdrawal_fee_zero_keeps_legacy_amount(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",

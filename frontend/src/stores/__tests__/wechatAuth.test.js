@@ -210,6 +210,7 @@ describe('auth store 微信扫码接口', () => {
     expect(result).toEqual({
       success: true,
       bound: true,
+      payment_password_required: false,
       nickname: '已绑定微信',
       avatar_url: 'https://wx.qlogo.cn/bound.png',
       bound_at: '2026-12-01T10:00:00',
@@ -219,7 +220,18 @@ describe('auth store 微信扫码接口', () => {
     expect(store.loading).toBe(false)
   })
 
-  it('wechatUnbind 只提交当前密码并返回 message', async () => {
+  it('已设置支付密码时解绑微信需提交双重凭据，支付密码保留前导零', async () => {
+    const store = useAuthStore()
+    apiGet.mockResolvedValueOnce({ data: { bound: true, payment_password_required: true } })
+    expect(await store.fetchWechatBinding()).toMatchObject({ payment_password_required: true })
+    apiPost.mockResolvedValueOnce({ data: { success: true } })
+    expect(await store.wechatUnbind('CurrentPass1', '012345')).toMatchObject({ success: true })
+    expect(apiPost).toHaveBeenCalledWith('/auth/wechat/unbind', {
+      current_password: 'CurrentPass1', payment_password: '012345',
+    })
+  })
+
+  it('未设支付密码时 wechatUnbind 只提交当前密码并返回 message', async () => {
     const store = useAuthStore()
     apiPost.mockResolvedValueOnce({ data: { success: true, message: '已解除微信绑定' } })
 

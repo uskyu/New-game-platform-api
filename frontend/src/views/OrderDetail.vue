@@ -2106,7 +2106,12 @@ onUnmounted(() => {
           <div v-for="claim in ownerClaims" :key="claim.id" class="info-tile flex flex-wrap items-center justify-between gap-3">
             <div class="min-w-0">
               <p class="flex flex-wrap items-center gap-1 text-sm font-medium text-ink-1">
-                <span class="truncate">{{ claimBoosterName(claim) }}</span>
+                <router-link
+                  v-if="claim.booster_id"
+                  :to="{ name: 'booster-profile', params: { id: claim.booster_id } }"
+                  class="inline-flex min-h-[44px] items-center break-all text-primary underline-offset-4 hover:underline md:min-h-0"
+                >{{ claimBoosterName(claim) }}</router-link>
+                <span v-else class="truncate">{{ claimBoosterName(claim) }}</span>
                 <span v-if="claim.is_first" class="text-xs font-semibold text-primary">首抢</span>
                 <BoosterTagBadge v-if="claim.booster_tag" :tag="claim.booster_tag" />
               </p>

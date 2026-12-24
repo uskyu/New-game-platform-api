@@ -27,7 +27,7 @@ from app.core.product_time import product_local_date
 from app.models.notification import Notification
 from app.models.withdrawal import WithdrawalChannel, WithdrawalRequest, WithdrawalStatus
 from app.services.withdrawal_payout_service import MAX_BATCH_ITEMS
-from tests.conftest import auth_header
+from tests.conftest import TEST_PAYMENT_PASSWORD, auth_header, setup_test_payment_password
 
 # 支付宝/微信渠道回执的明细表头（与客户真实结果文件一致）。
 RECEIPT_HEADERS = [
@@ -110,11 +110,13 @@ async def _apply_for_withdrawal(
     调用方自行断言状态码（渠道关闭时预期 400）。
     """
     user = await _register_user(client, make_captcha, email, username)
+    await setup_test_payment_password(client, user)
     user_id = user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, f"{amount}.00")
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": amount,
             "channel": channel,
             "account_name": account_name or username,

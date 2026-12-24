@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AdminPaymentResetToggle from './AdminPaymentResetToggle.vue'
+import AdminPaymentResetModal from './AdminPaymentResetModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAdminUsersStore } from '@/stores/adminUsers'
 import { useSiteStore } from '@/stores/site'
@@ -17,6 +19,14 @@ const siteStore = useSiteStore()
 // 行操作折叠为一个铅笔按钮 + 操作弹层（2026-12-18 老板：9 个按钮换行又占地方，
 // 且窄屏要拉到最底部才看得见后面的操作）。
 const actionSheetUser = ref(null)
+const canResetPayment = ref(false)
+const paymentResetUser = ref(null)
+const paymentToggleVersion = ref(0)
+
+function refreshPaymentToggle() {
+  canResetPayment.value = false
+  paymentToggleVersion.value++
+}
 
 function openActionSheet(user) {
   actionSheetUser.value = user
@@ -39,6 +49,7 @@ function runAction(action) {
   else if (action === 'publish') togglePublish(user)
   else if (action === 'accept') toggleAccept(user)
   else if (action === 'reset-password') openResetPassword(user)
+  else if (action === 'reset-payment' && canResetPayment.value && user.role !== 'ADMIN') paymentResetUser.value = user
 }
 
 // ── 筛选（角色两态：管理员 / 打手）──
@@ -296,7 +307,7 @@ async function confirmResetPassword() {
     resetModal.value = null
     // 提示里说明"已强制该用户下线"：管理员重置密码的场景通常是账号被盗，
     // 知道旧登录已被踢掉才算真正放心。
-    flash('success', `密码已重置为：${password}（该用户已退出登录）`)
+    flash('success', `登录密码已重置为：${password}（该用户已退出登录）`)
   } else {
     state.error = result.error
   }
@@ -560,6 +571,14 @@ onMounted(async () => {
       全站发单管控当前已关闭：『未开通发单』用户现在也可以发单；『封禁发单』仍然生效。重新开启后未开通用户将不能发单。
     </div>
 
+    <div class="mt-4">
+      <AdminPaymentResetToggle :key="paymentToggleVersion" @availability="canResetPayment = $event" />
+    </div>
+    <AdminPaymentResetModal
+      v-if="paymentResetUser" :user="paymentResetUser" :enabled="canResetPayment"
+      @close="paymentResetUser = null" @reset="load(store.pagination.page)" @refresh="refreshPaymentToggle"
+    />
+
     <!-- 加载骨架 -->
     <div v-if="store.loading" class="mt-5 space-y-2" aria-busy="true">
       <div v-for="n in 5" :key="`user-skeleton-${n}`" class="skeleton h-16 !rounded-tile"></div>
@@ -820,7 +839,13 @@ onMounted(async () => {
               type="button"
               class="btn-ghost min-h-[44px] !px-3"
               @click="runAction('reset-password')"
-            >重置密码</button>
+            >重置登录密码</button>
+            <button
+              v-if="canResetPayment && actionSheetUser.role !== 'ADMIN'"
+              type="button" class="btn-ghost min-h-[44px] !px-3"
+              :disabled="!['set', 'reset_required'].includes(actionSheetUser.payment_password_state)"
+              @click="runAction('reset-payment')"
+            >{{ actionSheetUser.payment_password_state === 'unset' ? '未设支付密码' : '重置支付密码' }}</button>
           </div>
         </div>
       </div>
@@ -889,14 +914,14 @@ onMounted(async () => {
     <!-- 重置密码确认弹窗 -->
     <div v-if="resetModal" class="modal-scrim modal-scrim--sheet">
       <div class="absolute inset-0" aria-hidden="true" @click="!resetModal.submitting && (resetModal = null)"></div>
-      <div class="modal-card modal-sheet" role="dialog" aria-modal="true" aria-label="确认重置密码">
+      <div class="modal-card modal-sheet" role="dialog" aria-modal="true" aria-label="确认重置登录密码">
         <div class="relative z-10">
-          <h3 class="text-2xl font-semibold text-ink-1">确认重置密码</h3>
+          <h3 class="text-2xl font-semibold text-ink-1">确认重置登录密码</h3>
           <p class="mt-2 text-sm text-ink-2">
             {{ resetModal.user.username }} · {{ resetModal.user.email }}
           </p>
           <div class="message-info mt-5">
-            确认后该用户的旧密码立即失效。管理员账号不能在这里重置密码。
+            确认后旧登录密码立即失效，该用户将退出登录并解除微信绑定。此操作不会重置支付密码。
           </div>
           <div class="mt-4">
             <label class="label" for="reset-password-value">新密码</label>

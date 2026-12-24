@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.product_time import PRODUCT_TIMEZONE
-from tests.conftest import auth_header
+from tests.conftest import TEST_PAYMENT_PASSWORD, auth_header, setup_test_payment_password
 
 # PNG magic + >1MB payload (magic check only inspects the header bytes)
 BIG_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * (1024 * 1024 + 128)
@@ -32,6 +32,7 @@ async def _create_withdrawal(
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": amount,
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -61,9 +62,11 @@ async def test_bank_withdrawal_rejected_without_side_effects(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "BANK",
             "account_name": "张三",
@@ -105,6 +108,7 @@ async def test_historical_bank_withdrawal_can_still_be_reviewed_and_paid(
     """历史 BANK 提现单保留：后台可查、可审核通过、可标记打款。"""
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "40.00")
     assert resp.status_code == 201
     wid = resp.json()["id"]
@@ -157,6 +161,7 @@ async def test_withdraw_insufficient_balance_rejected(
     client: AsyncClient, registered_user: dict
 ):
     """Withdrawing more than available balance is rejected."""
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "50.00")
     assert resp.status_code == 400
 
@@ -168,6 +173,7 @@ async def test_withdraw_insufficient_balance_rejected(
 async def test_withdraw_below_minimum_rejected(
     client: AsyncClient, registered_user: dict
 ):
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "0.50")
     assert resp.status_code == 422  # schema requires amount >= 1
 
@@ -178,6 +184,7 @@ async def test_withdraw_freezes_balance(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "40.00")
     assert resp.status_code == 201
     withdrawal = resp.json()
@@ -211,6 +218,7 @@ async def test_reject_withdrawal_refunds_frozen(
 ):
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "40.00")
     assert resp.status_code == 201
     wid = resp.json()["id"]
@@ -266,6 +274,7 @@ async def test_approve_then_mark_paid_full_chain(
     """approve -> mark-paid clears frozen balance and accumulates total_withdrawn."""
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "40.00")
     wid = resp.json()["id"]
 
@@ -344,6 +353,7 @@ async def test_admin_withdrawal_list_has_username(
 ):
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "10.00")
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "5.00")
     assert resp.status_code == 201
 
@@ -368,6 +378,7 @@ async def test_withdrawal_endpoints_require_auth(client: AsyncClient):
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "10.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -386,6 +397,7 @@ async def test_admin_withdrawal_actions_require_admin(
     """A regular (non-admin) user cannot call admin withdrawal endpoints."""
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "100.00")
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "40.00")
     wid = resp.json()["id"]
 
@@ -486,8 +498,10 @@ async def test_withdrawal_amount_must_be_whole_yuan(
     other = await _register(client, make_captcha, "int_amount@example.com", "IntAmount")
     await _fund_wallet(client, admin_user, user_id, "200.00")
     await _fund_wallet(client, admin_user, other["user"]["id"], "200.00")
+    await setup_test_payment_password(client, other)
 
     # 非整数在 schema 层就被拒（ge=1 拦不住 50.5，靠整数校验）
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "50.5")
     assert resp.status_code == 422
     assert "整数" in resp.text
@@ -499,6 +513,7 @@ async def test_withdrawal_amount_must_be_whole_yuan(
     resp = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": 100,
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -524,6 +539,7 @@ async def test_interval_mode_rolling_window_per_user(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "200.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "10")
     assert resp.status_code == 201
 
@@ -558,6 +574,7 @@ async def test_daily_noon_mode_site_wide_window(
     await _fund_wallet(client, admin_user, user_id, "200.00")
     await _set_rule(client, admin_user, mode="DAILY_NOON")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "10")
     assert resp.status_code == 201
 
@@ -603,6 +620,7 @@ async def test_rule_change_takes_effect_immediately(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "200.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "10")
     assert resp.status_code == 201
 
@@ -634,6 +652,7 @@ async def test_rejected_withdrawal_does_not_consume_quota(
     user_id = registered_user["user"]["id"]
     await _fund_wallet(client, admin_user, user_id, "200.00")
 
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "40.00")
     assert resp.status_code == 201
     wid = resp.json()["id"]
@@ -713,6 +732,7 @@ async def test_withdrawal_quota_endpoint(
     assert data["interval_hours"] == 24
     assert data["next_refresh_at"] is None
 
+    await setup_test_payment_password(client, registered_user)
     resp = await _create_withdrawal(client, registered_user, "10")
     assert resp.status_code == 201
     created_at = resp.json()["created_at"]

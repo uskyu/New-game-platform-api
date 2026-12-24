@@ -1406,6 +1406,17 @@ export const useChatStore = defineStore('chat', () => {
         break
       }
 
+      case 'payment_policy_changed': {
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('payment-policy-changed'))
+        break
+      }
+
+      case 'site_visibility_changed': {
+        const { useSiteStore } = await import('@/stores/site')
+        useSiteStore().applyVisibility(data)
+        break
+      }
+
       case 'notification_sounds_changed': {
         // 后台修改提示音/音量/静音后，在线客户端立即重拉站点设置，避免
         // 继续用启动时的旧配置（例如换了新订单音频却一直播旧文件）。

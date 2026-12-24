@@ -2,11 +2,29 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.models.withdrawal_rule import WithdrawalRefreshMode
 from app.schemas.serializers import serialize_datetime_utc
+
+
+class PaymentPolicy(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    payment_password_enabled: bool
+    wechat_payment_change_enabled: bool
+    admin_payment_reset_enabled: bool
+
+
+class PaymentPolicyChange(BaseModel):
+    """单次操作只改一个开关，独立于费率和额度设置。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    key: Literal["payment_password_enabled", "wechat_payment_change_enabled", "admin_payment_reset_enabled"]
+    enabled: bool
 
 
 class WithdrawalRuleSettingsResponse(BaseModel):

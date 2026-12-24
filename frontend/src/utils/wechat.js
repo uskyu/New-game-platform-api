@@ -4,6 +4,8 @@
  */
 
 const WECHAT_ERROR_TEXT = {
+  payment_wechat_mismatch: '请使用原绑定微信扫码确认。',
+  payment_change_disabled: '微信改密已暂停，请稍后再试。',
   wechat_already_bound: '该微信已绑定其他账号，请先解除原账号的微信绑定，或更换微信重试。',
   account_already_bound: '当前账号已绑定微信，请勿重复绑定。',
   account_disabled: '账号已停用，无法使用微信登录或绑定。',

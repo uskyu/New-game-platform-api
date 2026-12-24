@@ -40,6 +40,26 @@ const notice = ref({ type: '', text: '' })
 // 只有成功拉到后端设置后才允许保存，避免用默认 true 覆盖真实配置
 const settingsLoaded = ref(false)
 
+// 线上临时停用不必提交整页表单，也不覆盖其他管理员刚改过的设置。
+const visibilityOptions = [
+  { key: 'claim_history_enabled', title: '往来接单记录', description: '打手主页仅展示你发出、对方接过的订单。关闭后只保留个人资料。' },
+  { key: 'leaderboard_enabled', title: '打手排行榜', description: '控制大厅悬浮入口和日榜、周榜、总榜。后台发单榜不受影响。' },
+]
+const savingVisibility = ref('')
+const visibilityNotice = ref({})
+
+async function toggleVisibility({ key, title }) {
+  if (!settingsLoaded.value || savingVisibility.value) return
+  const next = !store.settings[key]
+  savingVisibility.value = key
+  visibilityNotice.value = {}
+  const result = await store.updateVisibility(key, next)
+  visibilityNotice.value = result.success
+    ? { success: true, text: title + (next ? '已开启' : '已关闭') }
+    : { success: false, text: result.error }
+  savingVisibility.value = ''
+}
+
 function sync() {
   form.site_name = store.settings.site_name
   form.site_description = store.settings.site_description || ''
@@ -282,11 +302,39 @@ onMounted(async () => {
 <template>
   <section class="surface-card p-4 sm:p-6">
     <h2 class="text-2xl font-semibold text-ink-1">站点管理</h2>
-    <p class="mt-2 text-sm text-ink-2">维护平台对外展示的名称、简介与品牌 Logo。</p>
+    <p class="mt-2 text-sm text-ink-2">管理站点展示、业务开关和账号安全设置。</p>
 
     <div v-if="notice.text" class="mt-4" :class="notice.type === 'success' ? 'message-success' : 'message-error'">
       {{ notice.text }}
     </div>
+
+    <section class="mt-6 max-w-2xl rounded-tile border border-line-1 px-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 py-4">
+        <h3 class="font-semibold text-ink-1">打手主页与大厅</h3>
+        <span class="text-xs text-ink-2">切换后自动保存，立即生效</span>
+      </div>
+      <div v-for="option in visibilityOptions" :key="option.key" class="flex items-center justify-between gap-4 border-t border-line-1 py-4">
+        <div>
+          <p class="text-sm font-semibold text-ink-1">{{ option.title }}</p>
+          <p class="mt-1 text-[13px] leading-5 text-ink-2">{{ option.description }}</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          :aria-label="option.title"
+          :aria-checked="store.settings[option.key]"
+          :disabled="!settingsLoaded || Boolean(savingVisibility)"
+          class="min-w-[84px] shrink-0 justify-center"
+          :class="store.settings[option.key] ? 'filter-pill-active' : 'filter-pill'"
+          @click="toggleVisibility(option)"
+        >
+          {{ savingVisibility === option.key ? '保存中' : !settingsLoaded ? '—' : store.settings[option.key] ? '已开启' : '已关闭' }}
+        </button>
+      </div>
+      <p v-if="visibilityNotice.text" role="status" class="pb-4 text-[13px]" :class="visibilityNotice.success ? 'text-success' : 'text-danger'">
+        {{ visibilityNotice.text }}
+      </p>
+    </section>
 
     <form class="mt-6 grid max-w-2xl gap-5" @submit.prevent="save">
       <div>
