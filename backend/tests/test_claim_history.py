@@ -87,12 +87,12 @@ async def test_visibility_controls(client, db_session, registered_user, admin_us
     assert (await client.get("/leaderboard", headers=headers)).status_code == 200
 
     response = await client.patch(path, headers=admin, json=disabled)
-    assert response.json() == disabled
+    assert response.json() == {**disabled, "after_sale_proof_required": True}
     assert (await client.get(history, headers=headers)).status_code == 403
     for period in ["day", "week", "all"]:
         assert (await client.get(f"/leaderboard?period={period}", headers=headers)).status_code == 403
     response = await client.patch(path, headers=admin, json={"claim_history_enabled": True})
-    assert response.json() == {"claim_history_enabled": True, "leaderboard_enabled": False}
+    assert response.json() == {**disabled, "claim_history_enabled": True, "after_sale_proof_required": True}
     assert (await client.get(history, headers=headers)).status_code == 200
     assert (await client.get("/site/settings")).json()["leaderboard_enabled"] is False
     assert (await client.get("/leaderboard", headers=headers)).status_code == 403

@@ -57,7 +57,7 @@ async def _update_visibility(
         )
 
 
-@router.patch("/visibility", response_model=SiteVisibilityUpdate, summary="单独调整打手展示开关")
+@router.patch("/visibility", response_model=SiteVisibilityUpdate, summary="单独调整站点功能开关")
 async def update_visibility(
     payload: SiteVisibilityUpdate,
     db: DatabaseSession,

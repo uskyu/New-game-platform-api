@@ -81,7 +81,7 @@ async def _get_order_or_404(db: DatabaseSession, order_id: int) -> Order:
     response_model=AfterSaleItem,
     status_code=status.HTTP_201_CREATED,
     summary="发起售后申请",
-    description="仅订单发布者可对已完成或已取消订单发起售后（原因 5-500 字 + 最多 9 张凭证 + 金额 ≤ 派单价）",
+    description="仅订单发布者可对已完成或已取消订单发起售后（原因 5-500 字 + 默认必传 1–9 张凭证，后台可改为选填 + 金额 ≤ 派单价）",
 )
 async def create_order_after_sale(
     order_id: int,

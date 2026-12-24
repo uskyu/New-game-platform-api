@@ -18,6 +18,7 @@ export const useSiteStore = defineStore('site', () => {
     // 尚未取得真实配置时不挂载私有记录和排行榜，避免已关闭的入口闪现。
     claim_history_enabled: false,
     leaderboard_enabled: false,
+    after_sale_proof_required: true,
     registration_captcha_enabled: true,
     accept_captcha_enabled: false,
     // 注册权限默认值（与后端 SiteSettingResponse 一致）：生产站默认可发单，
@@ -52,7 +53,7 @@ export const useSiteStore = defineStore('site', () => {
   const loading = ref(false)
   const fetched = ref(false)
   // WS 只更新变化的开关；慢到的全站设置请求不能覆盖管理员刚保存的值。
-  const visibilityVersions = { claim_history_enabled: 0, leaderboard_enabled: 0 }
+  const visibilityVersions = { claim_history_enabled: 0, leaderboard_enabled: 0, after_sale_proof_required: 0 }
 
   function applyVisibility(values) {
     for (const key of Object.keys(visibilityVersions)) {

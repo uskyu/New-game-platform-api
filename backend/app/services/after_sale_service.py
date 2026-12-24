@@ -41,9 +41,10 @@ from app.core.security import escape_like
 from app.models.notification import NotificationType
 from app.models.order import Order, OrderStatus
 from app.models.order_after_sale import AfterSaleStatus, OrderAfterSale
+from app.models.site_setting import SiteSetting
 from app.models.user import User, UserRole
 from app.models.wallet import WalletTransaction, WalletTransactionType
-from app.services import platform_income_service
+from app.services import platform_income_service, storage_service
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,30 @@ def _normalize_images(images: list[str] | None, *, user_id: int) -> list[str]:
         if url not in normalized:
             normalized.append(url)
     return normalized
+
+
+async def _require_proof(db: AsyncSession, image_urls: list[str]) -> None:
+    """仅约束新申请。未传图时以最新配置为准，设置行尚未初始化也默认必填。"""
+    if not image_urls:
+        required = await db.scalar(
+            select(SiteSetting.after_sale_proof_required)
+            .where(SiteSetting.id == 1)
+            .with_for_update(read=True)
+        )
+        if required is not False:
+            raise HTTPException(status_code=400, detail="请至少上传 1 张售后凭证图片")
+        return
+
+    # 上传接口只保存已校验的图片。确认本人目录中确有凭证，不能仅凭路径创建售后。
+    try:
+        for url in image_urls:
+            if await storage_service.exists(storage_service.key_from_url(url), db):
+                return
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="售后凭证图片路径无效") from exc
+    except storage_service.StorageError as exc:
+        raise HTTPException(status_code=503, detail="暂时无法核对售后凭证，请稍后重试") from exc
+    raise HTTPException(status_code=400, detail="未找到已上传的售后凭证，请重新上传图片")
 
 
 def _order_label(order: Order) -> str:
@@ -471,6 +496,7 @@ async def create_after_sale(
             detail="售后金额不能超过订单派单价",
         )
     image_urls = _normalize_images(images, user_id=requester.id)
+    await _require_proof(db, image_urls)
 
     pending_result = await db.execute(
         select(OrderAfterSale.id)

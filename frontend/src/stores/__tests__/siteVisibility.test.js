@@ -31,7 +31,18 @@ describe('打手主页与大厅开关', () => {
     expect(site.settings.claim_history_enabled).toBe(true)
   })
 
-  it('WebSocket 通知优先于旧请求，仅接受两个布尔开关', async () => {
+  it('默认要求售后凭证，允许单独改为选填并实时恢复', async () => {
+    const site = useSiteStore()
+    expect(site.settings.after_sale_proof_required).toBe(true)
+    api.patch.mockResolvedValue({ data: { after_sale_proof_required: false } })
+    await site.updateVisibility('after_sale_proof_required', false)
+    expect(api.patch).toHaveBeenCalledWith('/admin/site/visibility', { after_sale_proof_required: false })
+    expect(site.settings.after_sale_proof_required).toBe(false)
+    site.applyVisibility({ after_sale_proof_required: true })
+    expect(site.settings.after_sale_proof_required).toBe(true)
+  })
+
+  it('WebSocket 通知优先于旧请求，仅接受指定的布尔开关', async () => {
     const site = useSiteStore()
     api.get.mockResolvedValue({ data: { site_name: '平台', claim_history_enabled: true, leaderboard_enabled: true } })
     const pending = site.fetchSettings(true)

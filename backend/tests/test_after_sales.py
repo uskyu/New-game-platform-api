@@ -18,6 +18,7 @@ from app.models.order import Order, OrderStatus
 from app.models.order_after_sale import AfterSaleStatus, OrderAfterSale
 from app.models.wallet import Wallet, WalletTransaction, WalletTransactionType
 from app.services import deposit_service
+from tests.after_sale_proof import upload_proof
 from tests.conftest import TEST_PAYMENT_PASSWORD, auth_header, setup_test_payment_password
 
 
@@ -114,8 +115,9 @@ async def _create_after_sale(
     payload = {
         "reason": "打手未按约定时间完成，要求返还部分费用",
         "amount": "30.00",
-        "images": [],
     }
+    if "images" not in overrides:
+        payload["images"] = [await upload_proof(client, publisher, order_id)]
     payload.update(overrides)
     return await client.post(
         f"/orders/{order_id}/after-sales",
@@ -209,7 +211,7 @@ async def test_non_publisher_cannot_create_after_sale(
     stranger = await _register(
         client, make_captcha, "aftersale-stranger@example.com", "Stranger"
     )
-    forbidden = await _create_after_sale(client, stranger, order["id"])
+    forbidden = await _create_after_sale(client, stranger, order["id"], images=[])
     assert forbidden.status_code == 403, forbidden.text
     assert "只有订单发布者" in forbidden.json()["detail"]
 
@@ -312,7 +314,7 @@ async def test_after_sale_images_must_belong_to_requester(
     assert foreign.json()["detail"] == "售后凭证图片路径无效"
 
     # 同一张重复提交只留一条
-    own = "/uploads/aftersales/{}/proof.png".format(publisher["user"]["id"])
+    own = await upload_proof(client, publisher, order["id"])
     deduped = await _create_after_sale(
         client, publisher, order["id"], images=[own, own]
     )
@@ -1811,3 +1813,37 @@ async def test_deposit_deduction_to_zero_does_not_break_resolve_tier(
     assert tier_after is not None
     assert tier_after.threshold == min_threshold
     assert tier_after.threshold == Decimal("0.00")
+
+
+async def test_after_sale_proof_policy(client, registered_user, admin_user, booster_user, db_session):
+    from app.models.feature_audit import FeatureAudit
+
+    order = await _completed_order(client, admin_user, registered_user, booster_user)
+    path = f"/orders/{order['id']}/after-sales"
+    owner = auth_header(registered_user)
+    admin = auth_header(admin_user)
+    switch = "/admin/site/visibility"
+    key = "after_sale_proof_required"
+    data = {"reason": "未按约定提交材料", "amount": "10"}
+    assert (await client.get("/site/settings")).json()[key] is True
+    assert (await client.patch(switch, json={key: False}, headers=owner)).status_code == 403
+    for payload in [data, dict(data, images=[])]:
+        rejected = await client.post(path, json=payload, headers=owner)
+        assert rejected.status_code == 400 and "至少上传 1 张" in rejected.json()["detail"]
+    missing = f"/uploads/aftersales/{registered_user['user']['id']}/missing.png"
+    rejected = await client.post(path, json=dict(data, images=[missing]), headers=owner)
+    assert rejected.status_code == 400 and "重新上传" in rejected.json()["detail"]
+    assert (await client.get(path, headers=owner)).json() == []
+
+    assert (await client.patch(switch, json={key: False}, headers=admin)).json()[key] is False
+    assert (await client.get("/site/settings")).json()[key] is False
+    created = await client.post(path, json=data, headers=owner)
+    assert created.status_code == 201 and created.json()["images"] == []
+    assert (await client.patch(switch, json={key: True}, headers=admin)).json()[key] is True
+    items = (await client.get(path, headers=owner)).json()
+    assert len(items) == 1 and items[0]["images"] == []
+    assert (await client.post(path, json=data, headers=owner)).status_code == 400
+    changes = await db_session.scalars(
+        select(FeatureAudit).where(FeatureAudit.feature == key).order_by(FeatureAudit.id)
+    )
+    assert [row.new_value for row in changes] == [False, True]

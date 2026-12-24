@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.order_after_sale import AfterSaleStatus, OrderAfterSale
 from app.models.wallet import Wallet
+from tests.after_sale_proof import upload_proof
 from tests.conftest import auth_header
 
 
@@ -63,7 +64,11 @@ async def test_cancelled_order_with_booster_can_apply(
 
     response = await client.post(
         f"/orders/{order['id']}/after-sales",
-        json={"reason": "订单取消但前期工作未完成，要求补偿", "amount": "30.00", "images": []},
+        json={
+            "reason": "订单取消但前期工作未完成，要求补偿",
+            "amount": "30.00",
+            "images": [await upload_proof(client, registered_user, order["id"])],
+        },
         headers=auth_header(registered_user),
     )
     assert response.status_code == 201, response.text
@@ -119,7 +124,11 @@ async def test_cancelled_order_after_sale_approval_transfers_funds(
 
     created = await client.post(
         f"/orders/{order['id']}/after-sales",
-        json={"reason": "取消单售后扣款验证", "amount": "30.00", "images": []},
+        json={
+            "reason": "取消单售后扣款验证",
+            "amount": "30.00",
+            "images": [await upload_proof(client, registered_user, order["id"])],
+        },
         headers=auth_header(registered_user),
     )
     assert created.status_code == 201, created.text

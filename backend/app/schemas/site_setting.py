@@ -55,6 +55,7 @@ class SiteVisibilityUpdate(BaseModel):
 
     claim_history_enabled: bool | None = None
     leaderboard_enabled: bool | None = None
+    after_sale_proof_required: bool | None = None
 
 
 class SiteSettingUpdate(SiteVisibilityUpdate):
@@ -222,6 +223,7 @@ class SiteSettingResponse(BaseModel):
     hall_recent_claims_enabled: bool = True
     claim_history_enabled: bool = True
     leaderboard_enabled: bool = True
+    after_sale_proof_required: bool = True
     # 安全设置（公开可读：注册页/接单弹窗据此渲染）
     registration_captcha_enabled: bool = True
     accept_captcha_enabled: bool = False
