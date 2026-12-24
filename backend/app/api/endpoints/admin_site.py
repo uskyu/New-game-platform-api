@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, UploadFile
+from sqlalchemy import update
 
 from app.api.deps import DatabaseSession, get_current_admin
 from app.api.endpoints.site import get_or_create_site_setting
@@ -12,6 +13,7 @@ from app.core.config import settings
 from app.core.post_commit import run_after_commit
 from app.models.site_setting import SiteSetting
 from app.models.user import User
+from app.models.withdrawal_rule import WithdrawalRuleSetting
 from app.schemas.site_setting import SiteSettingResponse, SiteSettingUpdate, SiteVisibilityUpdate
 from app.schemas.user import MessageResponse
 from app.services.connection_manager import get_connection_manager
@@ -99,6 +101,13 @@ async def update_site_settings(
         setting.login_session_days = payload.login_session_days
     # 微信扫码登录总开关：None=不改动；显式 False 必须生效
     if payload.wechat_auth_enabled is not None:
+        if setting.wechat_auth_enabled and not payload.wechat_auth_enabled:
+            # 微信总开关关闭时同样撤销支付改密确认，重启后必须重新扫码。
+            await db.execute(
+                update(WithdrawalRuleSetting)
+                .where(WithdrawalRuleSetting.id == 1)
+                .values(payment_policy_version=WithdrawalRuleSetting.payment_policy_version + 1)
+            )
         setting.wechat_auth_enabled = payload.wechat_auth_enabled
     # 标题关键词替换规则：None=不改动；[]=关闭全部替换
     if payload.order_title_replacements is not None:

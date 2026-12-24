@@ -165,6 +165,15 @@ async def test_payment_wechat_change(
     await _toggle(client, admin_user, "wechat_payment_change_enabled", True)
     assert (await change()).status_code == 403
     await _scan(client, registered_user, monkeypatch, "original")
+    for enabled in (False, True):
+        updated = await client.put(
+            "/admin/site/settings",
+            json={"site_name": "扫码测试", "wechat_auth_enabled": enabled},
+            headers=auth_header(admin_user),
+        )
+        assert updated.status_code == 200
+    assert (await change()).status_code == 403
+    await _scan(client, registered_user, monkeypatch, "original")
     ticket = client.cookies[wechat.PAYMENT_COOKIE]
     assert (await change()).status_code == 200
     assert not (await client.get(STATUS, headers=headers)).json()["change_verified"]

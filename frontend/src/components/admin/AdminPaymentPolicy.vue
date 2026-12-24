@@ -1,4 +1,5 @@
 <script setup>
+import AdminFeatureSwitch from './AdminFeatureSwitch.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '@/utils/api'
 
@@ -14,7 +15,7 @@ const rows = props.resetOnly ? [
 ]
 
 const policy = ref(null)
-const saving = ref(false)
+const saving = ref('')
 const confirming = ref(false)
 const error = ref('')
 const paused = computed(() => policy.value?.[mainKey] === false)
@@ -45,7 +46,7 @@ async function save(key, enabled) {
     return
   }
   confirming.value = false
-  saving.value = true
+  saving.value = key
   revision++
   error.value = ''
   try {
@@ -55,7 +56,7 @@ async function save(key, enabled) {
     error.value = err.message || '保存失败，请重新加载'
     policy.value = null
   } finally {
-    saving.value = false
+    saving.value = ''
   }
 }
 
@@ -72,7 +73,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="rounded-tile border border-line-1 px-4" :aria-busy="saving">
+  <div class="rounded-tile border border-line-1 px-4" :aria-busy="!!saving">
     <div v-if="error" class="flex items-center justify-between gap-2 py-2" role="alert">
       <span class="text-sm text-danger">{{ error }}</span>
       <button type="button" class="btn-ghost shrink-0" @click="load">重新加载</button>
@@ -85,17 +86,10 @@ onUnmounted(() => {
             <p class="text-sm font-semibold text-ink-1">{{ row.title }}</p>
             <p class="mt-1 text-xs leading-5 text-ink-2">{{ row.detail }}</p>
           </div>
-          <button
-            type="button" role="switch" :aria-checked="policy[row.key]" :aria-label="row.title"
-            :disabled="saving || confirming"
-            class="flex min-h-[44px] shrink-0 items-center gap-2 rounded-button text-xs font-medium disabled:opacity-50"
-            @click="save(row.key, !policy[row.key])"
-          >
-            <span :class="policy[row.key] ? 'text-primary' : 'text-ink-2'">{{ policy[row.key] ? '已开启' : '已关闭' }}</span>
-            <span class="flex h-6 w-11 items-center rounded-full p-0.5 transition-colors" :class="policy[row.key] ? 'bg-primary' : 'bg-line-2'">
-              <span class="h-5 w-5 rounded-full bg-white shadow-sm transition-transform" :class="{ 'translate-x-5': policy[row.key] }"></span>
-            </span>
-          </button>
+          <AdminFeatureSwitch
+            :label="row.title" :enabled="policy[row.key]" :pending="saving === row.key"
+            :disabled="!!saving || confirming" @change="save(row.key, $event)"
+          />
         </div>
         <div v-if="row.key === mainKey && confirming" class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-2 p-3">
           <p class="text-sm text-warning" role="alert">将暂停所有新提现、设置、改密及重置操作。确认关闭？</p>

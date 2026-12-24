@@ -30,6 +30,7 @@ describe('钱包页申请提现弹层入口', () => {
     expect(walletSource).toContain('withdrawQuotaNotice.blocked')
     expect(walletSource).toContain('afterSaleWithdrawBlocked')
     expect(walletSource).toContain('handleQrcodeChange')
-    expect(walletSource).toContain('当前有 1 次提现机会')
+    expect(walletSource.match(/{{ withdrawQuotaNotice.text }}/g)).toHaveLength(1)
+    expect(walletSource).not.toContain('describeRefreshRule(walletStore.quota)')
   })
 })

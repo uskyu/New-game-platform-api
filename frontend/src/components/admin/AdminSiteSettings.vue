@@ -1,4 +1,5 @@
 <script setup>
+import AdminFeatureSwitch from './AdminFeatureSwitch.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useSiteStore } from '@/stores/site'
 import { useAdminUsersStore } from '@/stores/adminUsers'
@@ -318,18 +319,12 @@ onMounted(async () => {
           <p class="text-sm font-semibold text-ink-1">{{ option.title }}</p>
           <p class="mt-1 text-[13px] leading-5 text-ink-2">{{ option.description }}</p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          :aria-label="option.title"
-          :aria-checked="store.settings[option.key]"
-          :disabled="!settingsLoaded || Boolean(savingVisibility)"
-          class="min-w-[84px] shrink-0 justify-center"
-          :class="store.settings[option.key] ? 'filter-pill-active' : 'filter-pill'"
-          @click="toggleVisibility(option)"
-        >
-          {{ savingVisibility === option.key ? '保存中' : !settingsLoaded ? '—' : store.settings[option.key] ? '已开启' : '已关闭' }}
-        </button>
+        <AdminFeatureSwitch
+          v-if="settingsLoaded" :label="option.title" :enabled="store.settings[option.key] === true"
+          :pending="savingVisibility === option.key" :disabled="!!savingVisibility"
+          @change="toggleVisibility(option)"
+        />
+        <span v-else class="skeleton h-6 w-11 shrink-0 rounded-full" aria-label="加载开关"></span>
       </div>
       <p v-if="visibilityNotice.text" role="status" class="pb-4 text-[13px]" :class="visibilityNotice.success ? 'text-success' : 'text-danger'">
         {{ visibilityNotice.text }}

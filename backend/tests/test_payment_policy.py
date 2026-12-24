@@ -49,3 +49,15 @@ async def test_admin_payment_policy(client, admin_user, registered_user, db_sess
         ("payment_password_enabled", False, True),
     ]
     assert all(row.admin_id == admin_user["user"]["id"] for row in audit)
+
+
+async def test_first_wallet_requests_share_defaults(client, registered_user):
+    import asyncio
+
+    headers = auth_header(registered_user)
+    results = await asyncio.gather(
+        client.get("/withdrawals/quota", headers=headers),
+        client.get("/wallet/payment-password", headers=headers),
+    )
+    assert [response.status_code for response in results] == [200, 200]
+    assert results[1].json()["enabled"] is True

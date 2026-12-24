@@ -17,7 +17,7 @@ from app.schemas.payment_password import (
     PaymentPasswordSetup,
     PaymentPasswordStatus,
 )
-from app.services import user_session_service
+from app.services import rate_limit_service, user_session_service
 from app.services import wechat_auth_service as wechat
 from app.services.feature_audit import record_change
 from app.services.site_setting_service import get_or_create_site_setting
@@ -30,11 +30,10 @@ def _reject(code: str, message: str, status: int = 400) -> NoReturn:
     raise HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
-def _limit(user_id: int, scope: str) -> None:
+def _limit(user_id: int, scope: str) -> str:
     # 即便普通接口关闭限流，短数字密码的验证仍需要保护。
-    from app.services import rate_limit_service
-
-    allowed, wait = rate_limit_service.check(f"payment:{scope}:{user_id}", 5, 300)
+    key = f"payment:{scope}:{user_id}"
+    allowed, wait = rate_limit_service.check(key, 5, 300)
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -45,6 +44,7 @@ def _limit(user_id: int, scope: str) -> None:
             },
             headers={"Retry-After": str(wait)},
         )
+    return key
 
 
 async def lock_user(db: AsyncSession, user_id: int) -> User:
@@ -65,14 +65,7 @@ async def _account(db: AsyncSession, current_user: User) -> User:
 
 
 async def _rules(db: AsyncSession) -> WithdrawalRuleSetting:
-    # MySQL REPEATABLE READ 下使用锁定读，避免请求开始时的旧快照放行维护期操作。
-    rule = await db.scalar(
-        select(WithdrawalRuleSetting)
-        .where(WithdrawalRuleSetting.id == 1)
-        .with_for_update(read=True)
-        .execution_options(populate_existing=True)
-    )
-    return rule or await get_or_create_withdrawal_rule_setting(db)
+    return await get_or_create_withdrawal_rule_setting(db, lock=True)
 
 
 def _require_enabled(rule: WithdrawalRuleSetting) -> None:
@@ -82,6 +75,7 @@ def _require_enabled(rule: WithdrawalRuleSetting) -> None:
 
 async def _set_password(user: User, password: str) -> None:
     user.payment_password_hash = await ahash_password(password)
+    rate_limit_service.clear(f"payment:verify:{user.id}")
     user.payment_version += 1
     user.payment_reset_hash = None
     user.payment_reset_expires_at = None
@@ -94,7 +88,7 @@ async def setup(db: AsyncSession, current_user: User, payload: PaymentPasswordSe
     if user.payment_password_state == "set":
         _reject("payment_password_set", "已设置支付密码，请通过微信扫码修改", 409)
 
-    _limit(user.id, "setup")
+    limit_key = _limit(user.id, "setup")
     if not await averify_password(payload.current_password, user.hashed_password):
         _reject("login_password_invalid", "登录密码错误")
 
@@ -108,6 +102,7 @@ async def setup(db: AsyncSession, current_user: User, payload: PaymentPasswordSe
         _reject("payment_reset_invalid", "重置码无效或已过期，请联系管理员")
 
     await _set_password(user, payload.payment_password)
+    rate_limit_service.clear(limit_key)
 
 
 async def _verify(user: User, password: str | None) -> None:
@@ -115,9 +110,10 @@ async def _verify(user: User, password: str | None) -> None:
         _reject("payment_reset_required", "请使用管理员提供的重置码重新设置支付密码", 409)
     if not user.payment_password_hash:
         _reject("payment_password_unset", "请先设置支付密码", 409)
-    _limit(user.id, "verify")
+    limit_key = _limit(user.id, "verify")
     if not password or not await averify_password(password, user.payment_password_hash):
         _reject("payment_password_invalid", "支付密码错误")
+    rate_limit_service.clear(limit_key)
 
 
 async def verify_withdrawal(db: AsyncSession, current_user: User, payment_password: str) -> None:
