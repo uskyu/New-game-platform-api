@@ -247,6 +247,7 @@ export const useAuthStore = defineStore('auth', () => {
       return {
         success: true,
         bound: data.bound === true,
+        payment_password_required: data.payment_password_required === true,
         nickname: data.nickname || '',
         avatar_url: data.avatar_url || '',
         bound_at: data.bound_at || null,
@@ -258,9 +259,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function wechatUnbind(password) {
+  async function wechatUnbind(password, paymentPassword) {
     try {
-      const response = await api.post('/auth/wechat/unbind', { current_password: password })
+      const payload = { current_password: password }
+      if (paymentPassword) payload.payment_password = paymentPassword
+      const response = await api.post('/auth/wechat/unbind', payload)
       return {
         success: true,
         message: response.data?.message || '已解除微信绑定',

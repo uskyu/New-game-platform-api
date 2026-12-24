@@ -107,6 +107,7 @@ class WechatRegisterRequest(BaseModel):
 class WechatBindingResponse(BaseModel):
     """当前账号的微信绑定状态。"""
 
+    payment_password_required: bool = False
     bound: bool = Field(description="是否已绑定微信")
     nickname: str | None = Field(default=None, description="微信昵称")
     avatar_url: str | None = Field(default=None, description="微信头像")
@@ -122,6 +123,8 @@ class WechatBindingResponse(BaseModel):
 
 
 class WechatUnbindRequest(BaseModel):
-    """解除微信绑定，需要验证当前密码。"""
+    """解除微信绑定，需要验证当前密码和已设置的支付密码。"""
+
+    payment_password: str | None = Field(default=None, pattern=r"^[0-9]{6}$", repr=False)
 
     current_password: str = Field(..., min_length=1, max_length=100, description="当前密码")

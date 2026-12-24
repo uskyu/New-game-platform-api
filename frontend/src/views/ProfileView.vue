@@ -337,7 +337,9 @@ function handleServiceKeydown(event) {
 
 function consumeWechatQuery() {
   let message = null
-  if (route.query.wechat === 'bound') {
+  if (route.query.wechat === 'bind') {
+    message = { type: 'info', text: '绑定成功后，请返回钱包扫码修改支付密码。' }
+  } else if (route.query.wechat === 'bound') {
     message = { type: 'success', text: '微信绑定成功，之后可使用微信扫码登录。' }
   } else if (typeof route.query.wechat_error === 'string' && route.query.wechat_error) {
     message = { type: 'error', text: wechatErrorText(route.query.wechat_error) }
@@ -404,13 +406,14 @@ function openUnbindWechat() {
   unbindPasswordVisible.value = true
 }
 
-async function confirmUnbindWechat(password) {
+async function confirmUnbindWechat(password, paymentPassword) {
   unbindPasswordError.value = ''
   unbindPasswordLoading.value = true
   try {
-    const result = await authStore.wechatUnbind(password)
+    const result = await authStore.wechatUnbind(password, paymentPassword)
     if (!result.success) {
       unbindPasswordError.value = wechatErrorText(result.code, result.error)
+      if (result.code === 'payment_password_invalid') await loadWechatBinding()
       return
     }
     unbindPasswordVisible.value = false
@@ -478,7 +481,11 @@ async function changePassword() {
 onMounted(async () => {
   resetProfileForm()
   consumeWechatQuery()
-  loadWechatBinding()
+  loadWechatBinding().then(() => {
+    if (activeService.value === 'wechat') {
+      nextTick(() => servicePanel.value?.scrollIntoView({ block: 'nearest' }))
+    }
+  })
   // 客服/社群二维码来自公开站点设置：已拉取过则直接命中缓存，不会重复请求
   siteStore.fetchSettings()
   // 可用余额仅作展示，获取失败静默跳过
@@ -730,7 +737,9 @@ onBeforeUnmount(() => {
                     解除绑定
                   </button>
                   <p class="text-xs leading-5 text-ink-3">
-                    {{ wechatBinding.bound ? '绑定或解除前需要验证当前密码。' : '绑定前需要验证当前密码。' }}
+                    {{ wechatBinding.bound && wechatBinding.payment_password_required
+                      ? '解除绑定需验证登录密码和支付密码。'
+                      : '操作前需要验证当前登录密码。' }}
                   </p>
                 </div>
               </div>
@@ -848,6 +857,7 @@ onBeforeUnmount(() => {
       title="解除微信绑定"
       description="解除后该微信将无法登录当前账号"
       confirm-text="解除绑定"
+      :require-payment="wechatBinding?.payment_password_required"
       :loading="unbindPasswordLoading"
       :error="unbindPasswordError"
       @confirm="confirmUnbindWechat"

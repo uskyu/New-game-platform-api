@@ -4,7 +4,8 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+
 from app.core.title_rules import normalize_rules
 from app.schemas.notification_sound import normalize_sounds
 from app.schemas.serializers import serialize_datetime_utc
@@ -49,7 +50,14 @@ class OrderTitleReplacementRule(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class SiteSettingUpdate(BaseModel):
+class SiteVisibilityUpdate(BaseModel):
+    """独立开关可单项保存，未提交的项保持原值。"""
+
+    claim_history_enabled: bool | None = None
+    leaderboard_enabled: bool | None = None
+
+
+class SiteSettingUpdate(SiteVisibilityUpdate):
     site_name: str = Field(..., min_length=1, max_length=200)
     site_description: str | None = Field(default=None, max_length=5000)
     # 大厅「今日已接单」区块全站开关：不传保持不变（管理员可显式开关）
@@ -212,6 +220,8 @@ class SiteSettingResponse(BaseModel):
     )
     # 大厅「今日已接单」区块全站开关（默认开；公开可读，大厅据此渲染）
     hall_recent_claims_enabled: bool = True
+    claim_history_enabled: bool = True
+    leaderboard_enabled: bool = True
     # 安全设置（公开可读：注册页/接单弹窗据此渲染）
     registration_captcha_enabled: bool = True
     accept_captcha_enabled: bool = False

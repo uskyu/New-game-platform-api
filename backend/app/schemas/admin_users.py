@@ -42,6 +42,7 @@ class AdminUserResponse(BaseModel):
     created_at: datetime
     booster_quota: int
     wallet: AdminUserBalanceSummary
+    payment_password_state: Literal["unset", "set", "reset_required"]
 
     @field_serializer("created_at")
     def serialize_dt(self, value: datetime | None) -> str | None:

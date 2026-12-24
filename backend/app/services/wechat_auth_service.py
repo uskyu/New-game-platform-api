@@ -42,6 +42,9 @@ PENDING_COOKIE = "wx_wechat_pending"
 TICKET_COOKIE = "wx_wechat_ticket"
 COOKIE_PATH = f"{settings.API_V1_PREFIX}/auth/wechat"
 
+PAYMENT_COOKIE = "wx_payment_confirmation"
+PAYMENT_COOKIE_PATH = f"{settings.API_V1_PREFIX}/wallet/payment-password"
+_PAYMENT_TOKEN_TYPE = "wechat_payment_confirmation"
 _STATE_TOKEN_TYPE = "wechat_state"
 _PENDING_TOKEN_TYPE = "wechat_pending"
 _TICKET_TOKEN_TYPE = "wechat_ticket"
@@ -281,6 +284,7 @@ def build_state_token(
     token_version: int | None = None,
     sid: str | None = None,
     ttl: int | None = None,
+    payment: dict | None = None,
 ) -> str:
     """签发扫码上下文（完整 token 只写入 HttpOnly Cookie）。
 
@@ -301,6 +305,8 @@ def build_state_token(
         payload["token_version"] = int(token_version)
     if sid:
         payload["sid"] = str(sid)[:64]
+    if payment is not None:
+        payload["payment"] = payment
     return _encode_token(payload, ttl_seconds, _STATE_TOKEN_TYPE)
 
 
@@ -360,6 +366,17 @@ def decode_ticket_token(token: str | None) -> dict | None:
     return _decode_token(token, _TICKET_TOKEN_TYPE)
 
 
+def build_payment_ticket(context: dict) -> str:
+    return _encode_token(
+        {"payment": context}, settings.WECHAT_TICKET_TTL_SECONDS, _PAYMENT_TOKEN_TYPE
+    )
+
+
+def payment_context(ticket: str | None) -> dict | None:
+    payload = _decode_token(ticket, _PAYMENT_TOKEN_TYPE)
+    return payload.get("payment") if payload else None
+
+
 def set_wechat_cookie(
     response: Response, name: str, value: str, *, max_age: int
 ) -> None:
@@ -370,14 +387,14 @@ def set_wechat_cookie(
         httponly=True,
         secure=settings.WECHAT_COOKIE_SECURE,
         samesite="lax",
-        path=COOKIE_PATH,
+        path=PAYMENT_COOKIE_PATH if name == PAYMENT_COOKIE else COOKIE_PATH,
     )
 
 
 def clear_wechat_cookie(response: Response, name: str) -> None:
     response.delete_cookie(
         name,
-        path=COOKIE_PATH,
+        path=PAYMENT_COOKIE_PATH if name == PAYMENT_COOKIE else COOKIE_PATH,
         httponly=True,
         secure=settings.WECHAT_COOKIE_SECURE,
         samesite="lax",

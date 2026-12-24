@@ -66,6 +66,11 @@ def _cleanup(now: float) -> None:
         _buckets.pop(key, None)
 
 
+def clear(key: str) -> None:
+    """敏感凭据验证成功时，仅清空对应用户该项验证的连续失败计数。"""
+    _buckets.pop(key, None)
+
+
 def reset() -> None:
     """清空全部桶（测试之间隔离；也可用于运维热重置）。"""
     global _last_cleanup

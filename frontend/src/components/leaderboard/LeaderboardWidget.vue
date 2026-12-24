@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import api from '@/utils/api'
+import { useSiteStore } from '@/stores/site'
 import { formatPrice } from '@/utils/display'
 import {
   clampLeaderboardFloatY,
@@ -25,6 +26,7 @@ const PERIODS = [
 const STORAGE_KEY = 'gdx_leaderboard_float_pos_v1'
 const DRAG_THRESHOLD = 6
 
+const siteStore = useSiteStore()
 const open = ref(false)
 const period = ref('day')
 const loading = ref(false)
@@ -236,6 +238,10 @@ async function fetchLeaderboard() {
     data.value = response.data
   } catch (err) {
     if (seq !== requestSeq) return
+    if (err?.original?.response?.data?.detail?.code === 'leaderboard_disabled') {
+      siteStore.applyVisibility({ leaderboard_enabled: false })
+      return
+    }
     error.value = err?.message || '排行榜加载失败，请稍后重试'
   } finally {
     if (seq === requestSeq) loading.value = false
@@ -276,6 +282,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  requestSeq++
   window.clearTimeout(chromeSyncTimer)
   chromeObserver?.disconnect()
   chromeObserver = null

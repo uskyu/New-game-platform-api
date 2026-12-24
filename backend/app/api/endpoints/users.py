@@ -3,7 +3,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DatabaseSession
@@ -17,9 +17,12 @@ from app.schemas.booster_tag import (
     BoosterTagBrief,
     MyBoosterTagResponse,
 )
+from app.schemas.claim_history import ClaimHistoryResponse
 from app.schemas.user import BoosterProfileResponse
 from app.services import storage_service
+from app.services.claim_history_service import list_claim_history
 from app.services.credit_service import get_credit_service
+from app.services.site_setting_service import get_or_create_site_setting
 from app.services.user_service import get_user_service
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -202,6 +205,28 @@ async def get_booster_profile(
         )
 
     return BoosterProfileResponse.model_validate(user)
+
+
+@router.get(
+    "/{user_id}/claim-history",
+    response_model=ClaimHistoryResponse,
+    summary="当前用户发单、指定打手实际接过的订单",
+)
+async def get_claim_history(
+    user_id: int,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=50),
+) -> ClaimHistoryResponse:
+    if not (await get_or_create_site_setting(db)).claim_history_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "claim_history_disabled", "message": "往来接单记录已关闭"},
+        )
+    return await list_claim_history(
+        db, publisher_id=current_user.id, booster_id=user_id, page=page, page_size=page_size
+    )
 
 
 @router.post(

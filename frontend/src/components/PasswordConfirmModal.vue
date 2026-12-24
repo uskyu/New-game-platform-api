@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { paymentInputError } from '@/utils/paymentPassword'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -7,17 +8,20 @@ const props = defineProps({
   description: { type: String, default: '' },
   confirmText: { type: String, default: '确认' },
   loading: { type: Boolean, default: false },
+  requirePayment: Boolean,
   error: { type: String, default: '' },
 })
 
 const emit = defineEmits(['confirm', 'close'])
 
 const password = ref('')
+const paymentPassword = ref('')
 const localError = ref('')
 const inputEl = ref(null)
 
 function reset() {
   password.value = ''
+  paymentPassword.value = ''
   localError.value = ''
 }
 
@@ -34,7 +38,14 @@ function submit() {
     localError.value = '请输入当前密码'
     return
   }
-  emit('confirm', password.value)
+  if (props.requirePayment) {
+    localError.value = paymentInputError(paymentPassword.value)
+    if (localError.value) return
+    emit('confirm', password.value, paymentPassword.value)
+    paymentPassword.value = ''
+  } else {
+    emit('confirm', password.value)
+  }
 }
 
 function handleKeydown(event) {
@@ -69,9 +80,9 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="modal-scrim" role="presentation" @click.self="close">
+    <div v-if="visible" class="modal-scrim modal-scrim--sheet" role="presentation" @click.self="close">
       <section
-        class="modal-card"
+        class="modal-card modal-sheet !max-w-[440px]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="password-confirm-title"
@@ -100,7 +111,7 @@ onBeforeUnmount(() => {
 
         <form class="mt-5 space-y-4" @submit.prevent="submit">
           <div>
-            <label class="label" for="password-confirm-input">当前密码</label>
+            <label class="label" for="password-confirm-input">当前登录密码</label>
             <input
               id="password-confirm-input"
               ref="inputEl"
@@ -110,6 +121,16 @@ onBeforeUnmount(() => {
               autocomplete="current-password"
               :disabled="loading"
               required
+            />
+          </div>
+
+          <div v-if="requirePayment">
+            <label class="label" for="payment-confirm-input">支付密码</label>
+            <input
+              id="payment-confirm-input" v-model="paymentPassword"
+              type="password" inputmode="numeric" autocomplete="off" maxlength="6"
+              class="input min-h-[44px]" placeholder="请输入 6 位数字支付密码"
+              :disabled="loading" required
             />
           </div>
 

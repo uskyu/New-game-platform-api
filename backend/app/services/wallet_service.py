@@ -36,6 +36,7 @@ from app.models.user import User
 from app.models.wallet import Wallet, WalletTransaction, WalletTransactionType
 from app.models.withdrawal import WithdrawalChannel, WithdrawalRequest, WithdrawalStatus
 from app.models.withdrawal_rule import WithdrawalRefreshMode
+from app.services.payment_password_service import verify_withdrawal
 from app.services.withdrawal_channel_service import ensure_channel_enabled
 from app.services.withdrawal_rule_service import get_or_create_withdrawal_rule_setting
 
@@ -1426,6 +1427,7 @@ class WalletService:
         channel,
         account_name: str,
         account_no: str,
+        payment_password: str,
         qrcode_url: str | None = None,
     ) -> WithdrawalRequest:
         """
@@ -1450,6 +1452,7 @@ class WalletService:
 
         # 渠道校验：银行卡已下线一律拒绝；被后台关闭的在线渠道同样不允许新增。
         await ensure_channel_enabled(self._db, channel)
+        await verify_withdrawal(self._db, user, payment_password)
 
         wallet = await self.get_or_create_wallet(user.id)
 

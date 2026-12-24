@@ -29,6 +29,7 @@ from app.models.database_backup import (
     TRIGGER_SCHEDULED,
     DatabaseBackup,
 )
+from app.models.feature_audit import FeatureAudit
 from app.models.game import Game, GameCategory, GamePlatform
 from app.models.notification import Notification, NotificationType, UserPreference
 from app.models.payment_gateway import PaymentGateway
@@ -81,6 +82,7 @@ __all__ = [
     "DEFAULT_DEPOSIT_TIERS",
     "DepositSetting",
     "DepositTier",
+    "FeatureAudit",
     "Game",
     "GameCategory",
     "GamePlatform",

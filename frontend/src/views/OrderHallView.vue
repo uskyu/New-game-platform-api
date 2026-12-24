@@ -590,6 +590,7 @@ function handleHallVisibility() {
   if (hallResumeRefreshTimer) window.clearTimeout(hallResumeRefreshTimer)
   hallResumeRefreshTimer = window.setTimeout(() => {
     hallResumeRefreshTimer = null
+    siteStore.fetchSettings(true)
     silentRefresh().catch(() => {})
   }, HALL_RESUME_REFRESH_DEBOUNCE)
 }
@@ -764,8 +765,8 @@ async function startHallLifecycle() {
   // 顶部统计条全量数字：随摘要接口一起回来。首屏必须 include_stats=true；
   // 后续 2 秒兜底只在对账字段够用时 include_stats=false，按 30 秒补统计。
   requestHallDigest({ includeStats: true }).catch(() => {})
-  // 站点设置决定「今日已接单」区块是否渲染；App 启动时已预取，这里基本直接命中缓存
-  await siteStore.fetchSettings()
+  // 返回大厅时刷新开关，兼容离线期间临时关闭或恢复排行榜。
+  await siteStore.fetchSettings(true)
   if (hallRecentClaimsVisible.value) {
     lastRecentClaimsRefreshAt = Date.now()
     fetchRecentClaims().catch(() => {})
@@ -1072,6 +1073,6 @@ onUnmounted(() => {
     </section>
 
     <!-- 每日排行榜：可拖动悬浮球，点开看前 30 名与自己的名次/差额 -->
-    <LeaderboardWidget v-if="isAuthenticated" />
+    <LeaderboardWidget v-if="isAuthenticated && siteStore.settings.leaderboard_enabled" />
   </div>
 </template>

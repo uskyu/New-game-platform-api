@@ -2,6 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import PaymentPasswordModal from '@/components/PaymentPasswordModal.vue'
+import api from '@/utils/api'
+import { canWithdraw, paymentInputError, paymentMode } from '@/utils/paymentPassword'
+import { wechatErrorText } from '@/utils/wechat'
 import { useAuthStore } from '@/stores/auth'
 import { useAfterSalesStore } from '@/stores/afterSales'
 import { useOrdersStore } from '@/stores/orders'
@@ -18,7 +22,7 @@ import {
 } from '@/stores/wallet'
 import { getClaimSettlementMeta } from '@/utils/order'
 import { formatCount, formatDateTime, formatOrderPrice, formatPrice, serverNow } from '@/utils/display'
-import { describeRefreshRule, quotaNotice, validateWithdrawAmount } from '@/utils/withdrawRules'
+import { quotaNotice, validateWithdrawAmount } from '@/utils/withdrawRules'
 
 const route = useRoute()
 const router = useRouter()
@@ -335,7 +339,94 @@ const QRCODE_MAX_SIZE = 10 * 1024 * 1024
 const showQrcodeUpload = computed(() => ['ALIPAY', 'WECHAT'].includes(withdrawForm.value.channel))
 const withdrawalModalBusy = computed(() => submittingWithdrawal.value || qrcodeUploading.value || walletStore.submitting)
 
-function openWithdrawal() {
+// 密码和微信授权状态只在当前页面使用，离开钱包后不保留。
+const paymentStatus = ref(null)
+const paymentReady = ref(false)
+const paymentLoading = ref(false)
+const paymentModal = ref(null)
+const withdrawalPin = ref('')
+const paymentAction = computed(() => {
+  if (!paymentReady.value) return '加载中…'
+  if (!paymentStatus.value) return '重新加载'
+  if (!paymentStatus.value.enabled) return '维护中'
+  if (paymentStatus.value.state === 'unset') return '去设置'
+  if (paymentStatus.value.state === 'reset_required') return '重新设置'
+  return '管理'
+})
+let requestId = 0
+
+async function refreshPayment() {
+  const id = ++requestId
+  paymentLoading.value = true
+  let status = null
+  try {
+    const { data } = await api.get('/wallet/payment-password', { withCredentials: true })
+    if (paymentMode(data) !== 'error') status = data
+  } catch {
+    // 配置加载失败时保留余额、历史记录等其他区域，仅暂停提现入口。
+  }
+  if (id !== requestId) return
+  paymentStatus.value = status
+  paymentLoading.value = false
+  paymentReady.value = true
+  if (showWithdrawalModal.value && !canWithdraw(status) && !submittingWithdrawal.value) {
+    showWithdrawalModal.value = false
+    await nextTick()
+    paymentModal.value = { continueWithdrawal: true }
+  }
+}
+
+function refreshVisiblePayment() {
+  if (!document.hidden && !paymentLoading.value && !submittingWithdrawal.value) refreshPayment()
+}
+
+async function managePayment() {
+  if (paymentLoading.value || withdrawalModalBusy.value) return
+  const fromWithdrawal = showWithdrawalModal.value
+  if (fromWithdrawal) {
+    showWithdrawalModal.value = false
+    await nextTick()
+  }
+  await refreshPayment()
+  paymentModal.value = { continueWithdrawal: fromWithdrawal }
+}
+
+async function paymentSaved(message) {
+  const resume = paymentModal.value?.continueWithdrawal
+  paymentModal.value = null
+  if (resume) {
+    await openWithdrawal()
+  } else {
+    withdrawMessage.value = { type: 'success', text: message }
+    await refreshPayment()
+  }
+}
+
+async function startPayment() {
+  const verified = route.query.payment_wechat === 'verified'
+  const issue = route.query.wechat_error
+  if (verified || issue) {
+    const query = { ...route.query }
+    delete query.payment_wechat
+    delete query.wechat_error
+    router.replace({ query })
+  }
+  await refreshPayment()
+  if (verified || issue) {
+    // 回调参数只用于提示。只有服务端确认原绑定微信后才展示修改表单。
+    const error = issue ? wechatErrorText(issue)
+      : paymentMode(paymentStatus.value) === 'authorize' ? '微信确认已过期，请重新扫码。' : ''
+    paymentModal.value = { initialError: error }
+  }
+}
+
+async function openWithdrawal() {
+  if (paymentLoading.value || withdrawalModalBusy.value) return
+  await refreshPayment()
+  if (!canWithdraw(paymentStatus.value)) {
+    paymentModal.value = { continueWithdrawal: true }
+    return
+  }
   formErrors.value = {}
   qrcodeError.value = ''
   withdrawMessage.value = { type: '', text: '' }
@@ -350,6 +441,7 @@ function closeWithdrawal() {
 
 watch(showWithdrawalModal, async (isOpen) => {
   if (!isOpen) {
+    withdrawalPin.value = ''
     document.body.style.overflow = previousBodyOverflow
     return
   }
@@ -565,11 +657,14 @@ function validateWithdrawForm() {
     errors.account_no = '请填写收款账号'
   }
 
+  const passwordError = paymentInputError(withdrawalPin.value)
+  if (passwordError) errors.payment_password = passwordError
   formErrors.value = errors
   return Object.keys(errors).length === 0
 }
 
 async function submitWithdrawal() {
+  if (withdrawalModalBusy.value || !canWithdraw(paymentStatus.value)) return
   withdrawMessage.value = { type: '', text: '' }
   if (!validateWithdrawForm()) {
     return
@@ -581,10 +676,12 @@ async function submitWithdrawal() {
     channel: withdrawForm.value.channel,
     account_name: withdrawForm.value.account_name.trim(),
     account_no: withdrawForm.value.account_no.trim(),
+    payment_password: withdrawalPin.value,
   }
   if (qrcode.value?.url) {
     payload.qrcode_url = qrcode.value.url
   }
+  withdrawalPin.value = ''
   const result = await walletStore.createWithdrawal(payload)
 
   if (result.success) {
@@ -617,6 +714,7 @@ async function submitWithdrawal() {
     }
   }
   submittingWithdrawal.value = false
+  if (!result.success) await refreshPayment()
 }
 
 function handleTransactionsPage(page) {
@@ -641,6 +739,9 @@ async function refreshAll() {
 }
 
 onMounted(() => {
+  startPayment()
+  document.addEventListener('visibilitychange', refreshVisiblePayment)
+  window.addEventListener('payment-policy-changed', refreshPayment)
   // 从接单失败弹窗「去充值」跳转过来：直接打开充值弹层，并清掉 URL 参数避免重进再弹
   if (route.query.recharge === '1' && !authStore.isAdmin) {
     openRecharge()
@@ -656,6 +757,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  requestId++
+  document.removeEventListener('visibilitychange', refreshVisiblePayment)
+  window.removeEventListener('payment-policy-changed', refreshPayment)
   if (countdownTimer) window.clearInterval(countdownTimer)
   if (showWithdrawalModal.value) document.body.style.overflow = previousBodyOverflow
 })
@@ -680,6 +784,7 @@ onUnmounted(() => {
           <button
             type="button"
             ref="withdrawModalTrigger"
+            :disabled="paymentLoading"
             class="btn-primary min-h-[36px] !px-2.5 text-[11px] sm:min-h-[40px] sm:!px-3 sm:text-xs"
             @click="openWithdrawal"
           >申请提现</button>
@@ -700,7 +805,30 @@ onUnmounted(() => {
           <p class="truncate text-xs font-semibold tabular-nums leading-5 text-ink-1">{{ formatPrice(walletInfo.total_withdrawn) }}</p>
         </div>
       </div>
+      <div class="mt-2 flex items-center gap-2 border-t border-line-1 pt-1">
+        <svg class="h-5 w-5 shrink-0 text-ink-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3Z" />
+          <path v-if="canWithdraw(paymentStatus)" d="m8.5 12 2.4 2.4 4.6-5" />
+        </svg>
+        <span class="text-sm font-medium text-ink-1">支付密码</span>
+        <span v-if="paymentReady" class="min-w-0 flex-1 text-xs text-ink-2">
+          <template v-if="!paymentStatus">加载失败</template>
+          <template v-else-if="!paymentStatus.enabled">暂不受理新提现</template>
+          <template v-else-if="paymentStatus.state === 'unset'">首次提现前需设置</template>
+          <template v-else-if="paymentStatus.state === 'reset_required'">待重新设置</template>
+          <template v-else>已设置</template>
+        </span>
+        <button
+          type="button" class="btn-ghost ml-auto min-h-[44px] shrink-0 !px-2 text-sm"
+          :disabled="paymentLoading" :aria-label="paymentAction + '支付密码'" @click="managePayment"
+        >{{ paymentAction }}</button>
+      </div>
     </section>
+    <PaymentPasswordModal
+      v-if="paymentModal" :status="paymentStatus" :initial-error="paymentModal.initialError"
+      :continue-withdrawal="paymentModal.continueWithdrawal"
+      @close="paymentModal = null" @refresh="refreshPayment" @saved="paymentSaved"
+    />
 
     <!-- 保证金：顶部中等密度卡（2026-12-18 老板：移到顶部，高度约为原长卡的一半；
          余额/档位/可用余额/三项权益都在，转入转回仍在弹层，避免撑回长表单） -->
@@ -1128,14 +1256,12 @@ onUnmounted(() => {
             <button type="button" class="btn-ghost !min-h-[44px] !px-3" :disabled="withdrawalModalBusy" @click="closeWithdrawal">关闭</button>
           </div>
 
-          <p class="mt-1 text-sm text-ink-3">
-            可用余额 {{ formatPrice(walletInfo.available_balance) }}。提交后申请金额会暂时冻结，审核通过后安排打款。
+          <p class="mt-1 text-sm text-ink-2">
+            可用余额 {{ formatPrice(walletInfo.available_balance) }}。申请金额将暂时冻结，审核通过后打款。
           </p>
-
-          <div v-if="withdrawMessage.type === 'error' && withdrawMessage.text" class="message-error mt-4">
-            {{ withdrawMessage.text }}
-          </div>
-          <div v-if="withdrawQuotaNotice.text" class="message-info mt-4">{{ withdrawQuotaNotice.text }}</div>
+          <p v-if="withdrawQuotaNotice.text" class="mt-2 text-[13px] leading-5" :class="withdrawQuotaNotice.blocked ? 'text-warning' : 'text-primary'">
+            {{ withdrawQuotaNotice.text }}
+          </p>
 
           <div v-if="afterSaleWithdrawBlocked" class="message-warning mt-4">
             售后处理中，暂不能提现，请等待售后结案
@@ -1147,7 +1273,7 @@ onUnmounted(() => {
             >查看售后订单</button>
           </div>
 
-          <form class="mt-4 grid gap-4 sm:grid-cols-2" @submit.prevent="submitWithdrawal">
+          <form class="mt-3 grid grid-cols-2 gap-3 sm:gap-4" @submit.prevent="submitWithdrawal">
             <div>
               <label class="label" for="withdraw-amount">提现金额（元）</label>
               <input
@@ -1159,15 +1285,77 @@ onUnmounted(() => {
                 step="1"
                 class="input min-h-[44px]"
                 :class="{ 'input-error': formErrors.amount }"
-                placeholder="最低 1 元，需为整数"
+                placeholder="至少 1 元，整数"
                 @input="formErrors.amount = ''"
               />
               <p v-if="formErrors.amount" class="mt-2 text-xs text-danger">{{ formErrors.amount }}</p>
             </div>
 
+            <div>
+              <label class="label" for="withdraw-channel">收款渠道</label>
+              <select id="withdraw-channel" v-model="withdrawForm.channel" class="input min-h-[44px]">
+                <option v-for="channel in channelOptions" :key="channel.value" :value="channel.value" :disabled="!channel.enabled">
+                  {{ channel.label }}
+                </option>
+              </select>
+              <div v-if="currentChannelDisabled" class="message-error mt-2">该收款渠道暂未开放，请选择其他渠道</div>
+            </div>
+
+            <div class="col-span-2 sm:col-span-1">
+              <label class="label" for="withdraw-account-name">收款人姓名</label>
+              <input
+                id="withdraw-account-name"
+                v-model="withdrawForm.account_name"
+                type="text"
+                class="input min-h-[44px]"
+                :class="{ 'input-error': formErrors.account_name }"
+                placeholder="请填写实名收款人"
+                @input="formErrors.account_name = ''"
+              />
+              <p v-if="formErrors.account_name" class="mt-2 text-xs text-danger">{{ formErrors.account_name }}</p>
+            </div>
+
+            <div class="col-span-2 sm:col-span-1">
+              <label class="label" for="withdraw-account-no">收款账号</label>
+              <input
+                id="withdraw-account-no"
+                v-model="withdrawForm.account_no"
+                type="text"
+                class="input min-h-[44px]"
+                :class="{ 'input-error': formErrors.account_no }"
+                placeholder="支付宝 / 微信账号"
+                @input="formErrors.account_no = ''"
+              />
+              <p v-if="formErrors.account_no" class="mt-2 text-xs text-danger">{{ formErrors.account_no }}</p>
+            </div>
+
+            <div v-if="showQrcodeUpload" class="col-span-2">
+              <label class="label" for="withdraw-qrcode">收款二维码（可选）</label>
+              <div v-if="qrcode" class="flex flex-wrap items-center gap-4">
+                <img :src="qrcode.url" alt="收款二维码" class="h-24 w-24 rounded-tile border border-line-1 bg-surface-2 object-cover" />
+                <button type="button" class="btn-secondary min-h-[44px] !px-4 !py-2" :disabled="qrcodeUploading" @click="removeQrcode">删除二维码</button>
+              </div>
+              <label
+                v-else
+                class="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-button border border-dashed border-line-2 bg-surface-2 text-sm font-medium text-primary transition-colors hover:bg-primary-soft focus-within:ring-2 focus-within:ring-primary"
+              >
+                <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+                </svg>
+                选择收款码图片
+                <input
+                  id="withdraw-qrcode" type="file" accept="image/png,image/jpeg,image/webp"
+                  class="sr-only" :disabled="qrcodeUploading" @change="handleQrcodeChange"
+                />
+              </label>
+              <p class="mt-1.5 text-xs text-ink-2">支持 PNG、JPEG、WebP，最大 10 MB。管理员可扫码打款。</p>
+              <p v-if="qrcodeUploading" class="mt-2 text-sm text-primary">二维码上传中…</p>
+              <p v-if="qrcodeError" class="mt-2 text-xs text-danger">{{ qrcodeError }}</p>
+            </div>
+
             <div
               v-if="withdrawalFeeRate > 0 && withdrawalAmountValue > 0"
-              class="rounded-tile border border-line-1 bg-surface-2 p-3 text-sm sm:col-span-2"
+              class="rounded-tile border border-line-1 bg-surface-2 p-3 text-sm col-span-2"
             >
               <div class="flex items-center justify-between gap-3">
                 <span class="text-ink-2">提现金额</span>
@@ -1183,75 +1371,29 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div>
-              <label class="label" for="withdraw-channel">收款渠道</label>
-              <select id="withdraw-channel" v-model="withdrawForm.channel" class="input min-h-[44px]">
-                <option v-for="channel in channelOptions" :key="channel.value" :value="channel.value" :disabled="!channel.enabled">
-                  {{ channel.label }}
-                </option>
-              </select>
-              <div v-if="currentChannelDisabled" class="message-error mt-2">该收款渠道暂未开放，请选择其他渠道</div>
-            </div>
-
-            <div>
-              <label class="label" for="withdraw-account-name">收款人姓名</label>
-              <input
-                id="withdraw-account-name"
-                v-model="withdrawForm.account_name"
-                type="text"
-                class="input min-h-[44px]"
-                :class="{ 'input-error': formErrors.account_name }"
-                placeholder="请填写实名收款人"
-                @input="formErrors.account_name = ''"
-              />
-              <p v-if="formErrors.account_name" class="mt-2 text-xs text-danger">{{ formErrors.account_name }}</p>
-            </div>
-
-            <div class="sm:col-span-2">
-              <label class="label" for="withdraw-account-no">收款账号</label>
-              <input
-                id="withdraw-account-no"
-                v-model="withdrawForm.account_no"
-                type="text"
-                class="input min-h-[44px]"
-                :class="{ 'input-error': formErrors.account_no }"
-                placeholder="支付宝 / 微信账号"
-                @input="formErrors.account_no = ''"
-              />
-              <p v-if="formErrors.account_no" class="mt-2 text-xs text-danger">{{ formErrors.account_no }}</p>
-            </div>
-
-            <div v-if="showQrcodeUpload" class="sm:col-span-2">
-              <label class="label" for="withdraw-qrcode">收款二维码（可选）</label>
-              <div v-if="qrcode" class="flex flex-wrap items-center gap-4">
-                <img :src="qrcode.url" alt="收款二维码" class="h-24 w-24 rounded-tile border border-line-1 bg-surface-2 object-cover" />
-                <button type="button" class="btn-secondary min-h-[44px] !px-4 !py-2" :disabled="qrcodeUploading" @click="removeQrcode">删除二维码</button>
+            <div class="col-span-2">
+              <div class="flex items-center justify-between gap-3">
+                <label class="label !mb-0" for="withdraw-payment-password">支付密码</label>
+                <button type="button" class="btn-ghost min-h-[44px] !px-2 text-xs" :disabled="withdrawalModalBusy || paymentLoading" @click="managePayment">忘记密码？</button>
               </div>
               <input
-                v-else
-                id="withdraw-qrcode"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                class="input min-h-[44px]"
-                :disabled="qrcodeUploading"
-                @change="handleQrcodeChange"
+                id="withdraw-payment-password" v-model="withdrawalPin" inputmode="numeric"
+                type="password" maxlength="6" autocomplete="off" placeholder="请输入 6 位数字支付密码"
+                class="input min-h-[44px]" :class="{ 'input-error': formErrors.payment_password }"
+                :disabled="withdrawalModalBusy" @input="formErrors.payment_password = ''"
               />
-              <p class="mt-1.5 text-xs text-ink-3">支持 PNG、JPEG、WebP，不超过 10MB；上传后管理员打款时可直接扫码。</p>
-              <p v-if="qrcodeUploading" class="mt-2 text-sm text-primary">二维码上传中…</p>
-              <p v-if="qrcodeError" class="mt-2 text-xs text-danger">{{ qrcodeError }}</p>
+              <p v-if="formErrors.payment_password" class="mt-2 text-xs text-danger" role="alert">{{ formErrors.payment_password }}</p>
+              <p v-if="withdrawMessage.type === 'error' && withdrawMessage.text" class="message-error mt-3" role="alert">
+                {{ withdrawMessage.text }}
+              </p>
             </div>
-
-            <div class="sm:col-span-2">
+            <div class="col-span-2">
               <button
                 class="btn-primary w-full py-3"
                 :disabled="withdrawalModalBusy || withdrawQuotaNotice.blocked || afterSaleWithdrawBlocked || currentChannelDisabled"
               >
                 {{ submittingWithdrawal ? '提交中...' : '提交申请' }}
               </button>
-              <p class="helper-text">
-                <template v-if="walletStore.quota && !withdrawQuotaNotice.blocked">当前有 1 次提现机会，{{ describeRefreshRule(walletStore.quota) }}；</template>
-                审核通过后会按实际到账金额打款。
-              </p>
             </div>
           </form>
         </div>

@@ -70,6 +70,12 @@ class WithdrawalRuleSetting(Base):
         server_default="0",
     )
 
+    # 停用支付密码时暂停新申请，不允许跳过支付密码继续提现。
+    payment_password_enabled: Mapped[bool] = mapped_column(default=True, server_default="1")
+    wechat_payment_change_enabled: Mapped[bool] = mapped_column(default=True, server_default="1")
+    admin_payment_reset_enabled: Mapped[bool] = mapped_column(default=True, server_default="1")
+    payment_policy_version: Mapped[int] = mapped_column(default=0, server_default="0")
+
     updated_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

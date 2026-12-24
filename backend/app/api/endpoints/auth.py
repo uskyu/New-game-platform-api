@@ -43,6 +43,7 @@ from app.schemas.wechat import (
 )
 from app.services import (
     captcha_service,
+    payment_password_service,
     user_session_service,
     wechat_auth_service,
 )
@@ -624,6 +625,10 @@ async def wechat_authorize(
     )
     # URL state 只用 32 位摘要；完整上下文放 HttpOnly Cookie，规避微信
     # qrconnect 对 state 长度/字符集的潜在限制。
+    return _authorize_response(response, state_token)
+
+
+def _authorize_response(response: Response, state_token: str) -> WechatAuthorizeResponse:
     state = wechat_auth_service.state_url_value(state_token)
     params = urlencode(
         {
@@ -687,31 +692,19 @@ async def wechat_bind_authorize(
         token_version=current_user.token_version,
         sid=current_sid,
     )
-    state = wechat_auth_service.state_url_value(state_token)
-    params = urlencode(
-        {
-            "appid": settings.WECHAT_APP_ID,
-            "redirect_uri": settings.WECHAT_REDIRECT_URI,
-            "response_type": "code",
-            "scope": wechat_auth_service.WECHAT_SCOPE,
-            "state": state,
-        }
-    )
-    authorize_url = f"{wechat_auth_service.QR_CONNECT_URL}?{params}#wechat_redirect"
-    wechat_auth_service.set_wechat_cookie(
-        response,
-        wechat_auth_service.STATE_COOKIE,
-        state_token,
-        max_age=settings.WECHAT_STATE_TTL_SECONDS,
-    )
-    return WechatAuthorizeResponse(
-        authorize_url=authorize_url,
-        state=state,
-        expires_in=settings.WECHAT_STATE_TTL_SECONDS,
-        appid=settings.WECHAT_APP_ID,
-        redirect_uri=settings.WECHAT_REDIRECT_URI,
-        scope=wechat_auth_service.WECHAT_SCOPE,
-    )
+    return _authorize_response(response, state_token)
+
+
+@router.post("/wechat/payment-password/authorize", summary="发起支付密码修改确认")
+async def wechat_payment_authorize(
+    response: Response,
+    current_user: CurrentUser,
+    current_sid: CurrentSessionId,
+    db: DatabaseSession,
+) -> WechatAuthorizeResponse:
+    state_token = await payment_password_service.start_change(db, current_user, current_sid)
+    wechat_auth_service.clear_wechat_cookie(response, wechat_auth_service.PAYMENT_COOKIE)
+    return _authorize_response(response, state_token)
 
 
 @router.get(
@@ -725,13 +718,12 @@ async def wechat_callback(
     code: str | None = None,
     state: str | None = None,
 ) -> RedirectResponse:
-    setting = await get_or_create_site_setting(db)
-    # 回调同样受总开关和服务端配置约束：关闭/未配置时不得发起微信请求，
-    # 直接回前端错误页，避免把用户停在微信二维码或半截流程里。
-    if not _wechat_enabled(setting):
-        return _wechat_error_redirect("/login", "disabled")
-
     state_cookie = request.cookies.get(wechat_auth_service.STATE_COOKIE)
+    state_payload = wechat_auth_service.decode_state_token(state_cookie)
+    mode = state_payload.get("mode") if state_payload else None
+    setting = await get_or_create_site_setting(db)
+    if not _wechat_enabled(setting):
+        return _wechat_error_redirect("/wallet" if mode == "payment" else "/login", "disabled")
     if (
         not state_cookie
         or not state
@@ -741,17 +733,12 @@ async def wechat_callback(
     ):
         return _wechat_error_redirect("/login", "state_invalid")
 
-    state_payload = wechat_auth_service.decode_state_token(state_cookie)
-    if state_payload is None:
-        return _wechat_error_redirect("/login", "state_invalid")
-
-    mode = state_payload.get("mode")
-    if mode not in ("login", "register", "bind"):
+    if mode not in ("login", "register", "bind", "payment"):
         return _wechat_error_redirect("/login", "state_invalid")
     redirect = wechat_auth_service.normalize_redirect(
         state_payload.get("redirect")
     )
-    error_target = "/profile" if mode == "bind" else "/login"
+    error_target = {"bind": "/profile", "payment": "/wallet"}.get(mode, "/login")
 
     if not code:
         return _wechat_error_redirect(error_target, "code_invalid")
@@ -771,6 +758,18 @@ async def wechat_callback(
             else "wechat_unavailable"
         )
         return _wechat_error_redirect(error_target, error_code)
+
+    if mode == "payment":
+        try:
+            ticket = await payment_password_service.confirm_change(db, state_payload, identity)
+        except HTTPException as exc:
+            return _wechat_error_redirect("/wallet", exc.detail["code"])
+        response = _wechat_redirect("/wallet", {"payment_wechat": "verified"})
+        wechat_auth_service.set_wechat_cookie(
+            response, wechat_auth_service.PAYMENT_COOKIE, ticket,
+            max_age=settings.WECHAT_TICKET_TTL_SECONDS,
+        )
+        return response
 
     if mode == "bind":
         uid_raw = state_payload.get("user_id")
@@ -1089,6 +1088,7 @@ async def get_wechat_binding(
     setting = await get_or_create_site_setting(db)
     binding = await wechat_auth_service.get_binding_by_user(db, current_user.id)
     return WechatBindingResponse(
+        payment_password_required=current_user.payment_password_state != "unset",
         bound=binding is not None,
         nickname=binding.nickname if binding else None,
         avatar_url=binding.avatar_url if binding else None,
@@ -1130,6 +1130,7 @@ async def wechat_unbind(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="当前账号未绑定微信",
         )
+    await payment_password_service.authorize_unbind(db, current_user, payload.payment_password)
     await wechat_auth_service.unbind_wechat(db, current_user.id)
 
     # 微信解绑属于账号安全事件：其他设备的登录态立即失效，当前设备保持。

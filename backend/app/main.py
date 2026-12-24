@@ -317,6 +317,8 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOAD_PATH)), name="uploads")
 
 # 用户可读的中文表单字段名，覆盖常见请求字段；未映射的字段回退为原始英文名。
 FIELD_LABELS_ZH = {
+    "payment_password": "支付密码",
+    "reset_code": "重置码",
     "email": "邮箱",
     "username": "昵称",
     "password": "密码",

@@ -69,6 +69,20 @@ class User(Base):
         nullable=False,
     )
 
+    # 独立的支付凭据。首次设置前版本为 0；设置、重置和解绑均递增版本，
+    # 使此前签发的扫码确认失效。重置后即使恢复码到期也不能退回首次设置。
+    payment_password_hash: Mapped[str | None] = mapped_column(String(255))
+    payment_version: Mapped[int] = mapped_column(default=0, server_default="0")
+    payment_reset_hash: Mapped[str | None] = mapped_column(String(255))
+    payment_reset_expires_at: Mapped[datetime | None] = mapped_column()
+    payment_change_blocked: Mapped[bool] = mapped_column(default=False, server_default="0")
+
+    @property
+    def payment_password_state(self) -> str:
+        if self.payment_password_hash:
+            return "set"
+        return "reset_required" if self.payment_version else "unset"
+
     # Profile fields. username is unique so it cannot be used to
     # impersonate another account (system messages render by username).
     username: Mapped[str] = mapped_column(

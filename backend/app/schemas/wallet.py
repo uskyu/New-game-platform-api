@@ -72,6 +72,8 @@ class WalletTransactionListResponse(BaseModel):
 class WithdrawalCreateRequest(BaseModel):
     """Request body for creating a withdrawal."""
 
+    payment_password: str = Field(pattern=r"^[0-9]{6}$", repr=False, description="六位数字支付密码")
+
     amount: Decimal = Field(
         ...,
         ge=1,

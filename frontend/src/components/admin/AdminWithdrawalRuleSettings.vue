@@ -8,6 +8,7 @@ import {
   describeRefreshRule,
 } from '@/utils/withdrawRules'
 import { useWithdrawalRuleStore } from '@/stores/withdrawalRule'
+import AdminPaymentPolicy from './AdminPaymentPolicy.vue'
 
 const store = useWithdrawalRuleStore()
 const form = reactive({
@@ -82,6 +83,8 @@ onMounted(async () => {
 <template>
   <section class="surface-card p-4 sm:p-6">
     <h2 class="text-2xl font-semibold text-ink-1">提现规则</h2>
+    <AdminPaymentPolicy class="my-5" />
+    <h3 class="text-base font-semibold text-ink-1">提现次数与手续费</h3>
     <p class="mt-2 text-sm text-ink-2">
       每个刷新周期内每个用户只有 1 次提现机会；被驳回的申请不占机会。<span class="font-semibold text-ink-1">修改后立即生效</span>，正在等待中的用户按新规则重新计算机会。
     </p>

@@ -369,3 +369,18 @@ async def admin_user(client: AsyncClient, db_session: AsyncSession, make_captcha
 def auth_header(user_data: dict) -> dict:
     """Build Authorization header from login/register response."""
     return {"Authorization": f"Bearer {user_data['access_token']}"}
+
+
+TEST_PAYMENT_PASSWORD = "036918"
+
+
+async def setup_test_payment_password(
+    client: AsyncClient, user: dict, login_password: str = "TestPass123"
+) -> None:
+    """通过正常的首次设置流程准备提现用例。"""
+    response = await client.post(
+        "/wallet/payment-password/setup",
+        json={"current_password": login_password, "payment_password": TEST_PAYMENT_PASSWORD},
+        headers=auth_header(user),
+    )
+    assert response.status_code == 200, response.text

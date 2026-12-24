@@ -18,7 +18,7 @@ from app.models.order import Order, OrderStatus
 from app.models.order_after_sale import AfterSaleStatus, OrderAfterSale
 from app.models.wallet import Wallet, WalletTransaction, WalletTransactionType
 from app.services import deposit_service
-from tests.conftest import auth_header
+from tests.conftest import TEST_PAYMENT_PASSWORD, auth_header, setup_test_payment_password
 
 
 async def _register(
@@ -337,9 +337,11 @@ async def test_pending_after_sale_blocks_booster_withdrawal(
 
     # 打手入账后申请提现：售后 PENDING 期间被闸门拦下
     await _fund_wallet(client, admin_user, booster_id, "100.00")
+    await setup_test_payment_password(client, booster_user, "BoostPass123")
     blocked = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -361,6 +363,7 @@ async def test_pending_after_sale_blocks_booster_withdrawal(
     allowed = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -534,9 +537,11 @@ async def test_admin_after_sale_list_and_approve(
 
     # 结案后打手禁提现闸门释放
     await _fund_wallet(client, admin_user, booster_user["user"]["id"], "100.00")
+    await setup_test_payment_password(client, booster_user, "BoostPass123")
     withdrawal = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -932,9 +937,11 @@ async def test_closed_after_sale_leaves_wallets_untouched(
     )
 
     # 结案后打手禁提现闸门释放
+    await setup_test_payment_password(client, booster_user, "BoostPass123")
     allowed = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -1027,9 +1034,11 @@ async def test_publisher_withdraws_pending_after_sale(
         await _after_sale_ledger(db_session, order_id=order["id"], user_id=booster_id)
         == []
     )
+    await setup_test_payment_password(client, booster_user, "BoostPass123")
     allowed = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "40.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -1525,9 +1534,11 @@ async def test_accept_rejected_when_total_funds_insufficient(
     )
 
     # 打手仍被禁提现（售后还挂着）
+    await setup_test_payment_password(client, booster_user, "BoostPass123")
     blocked = await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "1.00",
             "channel": "ALIPAY",
             "account_name": "张三",
@@ -1719,9 +1730,11 @@ async def test_deposit_deduction_does_not_touch_frozen_balance(
     await _deposit(client, admin_user, booster_id, "50.00")
     # 另造一笔提现冻结 5 元：frozen_balance 是共享池，售后绝不能碰
     await db_session.rollback()
+    await setup_test_payment_password(client, booster_user, "BoostPass123")
     await client.post(
         "/withdrawals",
         json={
+            "payment_password": TEST_PAYMENT_PASSWORD,
             "amount": "5.00",
             "channel": "ALIPAY",
             "account_name": "张三",

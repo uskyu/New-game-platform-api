@@ -6,10 +6,16 @@ User-facing endpoints for wallet balances, ledger history and withdrawals.
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile, status
 
-from app.api.deps import CurrentUser, DatabaseSession
+from app.api.deps import CurrentSessionId, CurrentUser, DatabaseSession
 from app.models.user import UserRole
+from app.schemas.payment_password import (
+    PaymentPasswordChange,
+    PaymentPasswordSetup,
+    PaymentPasswordStatus,
+)
+from app.schemas.user import MessageResponse
 from app.schemas.wallet import (
     WalletResponse,
     WalletTransactionListResponse,
@@ -24,7 +30,9 @@ from app.schemas.withdrawal_payout import (
     WithdrawalChannelOptionResponse,
     WithdrawalChannelOptionsResponse,
 )
+from app.services import payment_password_service, wechat_auth_service
 from app.services.file_service import save_image_bytes, validate_image_upload
+
 # COS 托管图片的预签名改写（LOCAL 模式零行为变化）
 from app.services.url_signing import sign_urls_in_payload
 from app.services.wallet_service import get_wallet_service
@@ -79,6 +87,47 @@ async def list_my_transactions(
         page_size=page_size,
         pages=_pages(total, page_size),
     )
+
+
+@router.get("/payment-password", summary="支付密码状态")
+async def payment_password_status(
+    current_user: CurrentUser,
+    current_sid: CurrentSessionId,
+    db: DatabaseSession,
+    request: Request,
+    response: Response,
+) -> PaymentPasswordStatus:
+    response.headers["Cache-Control"] = "no-store"
+    return await payment_password_service.get_status(
+        db, current_user, current_sid, request.cookies.get(wechat_auth_service.PAYMENT_COOKIE)
+    )
+
+
+@router.post("/payment-password/setup", summary="首次设置或人工核验后恢复支付密码")
+async def setup_payment_password(
+    payload: PaymentPasswordSetup,
+    current_user: CurrentUser,
+    db: DatabaseSession,
+) -> MessageResponse:
+    await payment_password_service.setup(db, current_user, payload)
+    return MessageResponse(message="支付密码已设置")
+
+
+@router.post("/payment-password/change", summary="原微信扫码后修改支付密码")
+async def change_payment_password(
+    payload: PaymentPasswordChange,
+    current_user: CurrentUser,
+    current_sid: CurrentSessionId,
+    db: DatabaseSession,
+    request: Request,
+    response: Response,
+) -> MessageResponse:
+    await payment_password_service.change(
+        db, current_user, current_sid, request.cookies.get(wechat_auth_service.PAYMENT_COOKIE),
+        payload.payment_password,
+    )
+    wechat_auth_service.clear_wechat_cookie(response, wechat_auth_service.PAYMENT_COOKIE)
+    return MessageResponse(message="支付密码已修改")
 
 
 @withdrawals_router.post(
@@ -163,6 +212,7 @@ async def create_withdrawal(
     withdrawal = await wallet_service.create_withdrawal(
         current_user,
         amount=payload.amount,
+        payment_password=payload.payment_password,
         channel=payload.channel,
         account_name=payload.account_name,
         account_no=payload.account_no,
